@@ -1,466 +1,220 @@
-/**
- * main.js
- * Processo principal do Electron - GerenciadorBalanca v2.1.0
- * 
- * Funcionalidades:
- * - Single instance lock (impede múltiplas instâncias)
- * - Comunicação com balança via BalancaService (polling ativo)
- * - Impressão de etiquetas via PrinterService
- * - Janela principal unificada (produtos + peso)
- * - System tray com menu de contexto
- */
-
-const { app, BrowserWindow, Menu, Tray, Notification, ipcMain } = require('electron');
+/** Gerenciador de Balança: lê o peso na balança Urano e imprime a etiqueta na Zebra. */
+const { app, BrowserWindow, Menu, Tray, ipcMain, powerMonitor } = require('electron');
 const path = require('path');
 const Store = require('electron-store');
 
-// Serviços
-const balancaService = require('./src/services/BalancaService');
-const printerService = require('./src/services/PrinterService');
-const ApiService = require('./src/services/ApiService');
+const Api = require('./src/services/ApiService');
+const BalancaService = require('./src/services/BalancaService');
+const Impressora = require('./src/services/PrinterService');
+const Etiqueta = require('./src/etiqueta');
+const Produtos = require('./src/produtos');
+const ligarAtualizacao = require('./src/atualizacao');
 
-// Store para persistência de configurações
+const PRODUTOS_A_CADA_MS = 10 * 60 * 1000;
+const IMAGENS = path.join(__dirname, 'assets', 'img');
+
 const store = new Store();
+const balanca = new BalancaService();
+let janela = null;
+let bandeja = null; // guardada aqui para o ícone não sumir
+let produtos = null;
+let atualizacao = null;
+let ultimoUso = Date.now();
+let saindo = false;
 
-// ==========================================
-// VARIÁVEIS GLOBAIS
-// ==========================================
-let mainWindow = null;
-let settingsWindow = null;
-let mainTray = null;
-let produtoSelecionado = null;
+const config = () => ({
+  prefixoAPI: store.get('prefixoAPI', ''),
+  idEmpresa: store.get('idEmpresa', ''),
+  token: store.get('token', ''),
+});
 
-// ==========================================
-// SINGLE INSTANCE LOCK
-// ==========================================
-const gotTheLock = app.requestSingleInstanceLock();
+// ---------- janela ----------
 
-if (!gotTheLock) {
-    // Outra instância já está rodando, fecha esta
-    app.quit();
+function avisarTela(canal, dados) {
+  if (janela && !janela.isDestroyed()) janela.webContents.send(canal, dados);
+}
+
+function criarJanela() {
+  janela = new BrowserWindow({
+    width: 1200,
+    height: 700,
+    minWidth: 900,
+    minHeight: 560,
+    show: false,
+    backgroundColor: '#edf1ee',
+    icon: path.join(IMAGENS, 'balanca.png'),
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: path.join(__dirname, 'src', 'preload', 'preload.js'),
+    },
+  });
+  janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  janela.once('ready-to-show', () => {
+    janela.maximize();
+    janela.show();
+  });
+  // o X só esconde: o programa continua na bandeja, com a balança ligada
+  janela.on('close', (evento) => {
+    if (saindo) return;
+    evento.preventDefault();
+    janela.hide();
+  });
+  janela.loadFile(path.join(__dirname, 'assets', 'html', 'main.html'));
+}
+
+function mostrarJanela() {
+  if (!janela) return;
+  if (janela.isMinimized()) janela.restore();
+  janela.show();
+  janela.focus();
+}
+
+function criarBandeja() {
+  bandeja = new Tray(path.join(IMAGENS, 'balanca.ico'));
+  bandeja.setToolTip('Gerenciador de Balança');
+  bandeja.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Abrir', click: mostrarJanela },
+    { label: 'Configurações', click: () => { mostrarJanela(); avisarTela('abrir-ajustes'); } },
+    { type: 'separator' },
+    { label: 'Sair', click: () => app.quit() },
+  ]));
+  bandeja.on('click', mostrarJanela);
+}
+
+// ---------- o que a tela pode pedir ----------
+
+/** A tela recebe { ok, dados } ou { ok: false, erro } com um texto que a pessoa entende. */
+function atender(canal, fazer) {
+  ipcMain.handle(canal, async (_evento, pedido) => {
+    try {
+      return { ok: true, dados: await fazer(pedido || {}) };
+    } catch (erro) {
+      console.error(canal, erro.message);
+      return { ok: false, erro: erro.message };
+    }
+  });
+}
+
+function acharProduto(id) {
+  const produto = produtos.achar(id);
+  if (!produto) throw new Error('Este produto não está mais na lista. Toque em Atualizar.');
+  return produto;
+}
+
+function pesoValido(gramas) {
+  if (!Number.isInteger(gramas) || gramas <= 0 || gramas > 99999) throw new Error('Peso inválido. Pese de novo.');
+  return gramas;
+}
+
+const ajustes = () => ({
+  porta: store.get('porta_balanca', ''),
+  impressora: store.get('zebra', ''),
+  prefixoAPI: store.get('prefixoAPI', ''),
+  idEmpresa: store.get('idEmpresa', ''),
+  temToken: Boolean(store.get('token', '')),
+});
+
+function atenderTela() {
+  atender('comecar', () => ({
+    produtos: produtos.estado(),
+    balanca: balanca.estado(),
+    imprimeAoEnviar: store.get('imprimeAoEnviar', true),
+    configurado: Boolean(store.get('prefixoAPI', '') && store.get('idEmpresa', '')),
+    versao: app.getVersion(),
+    atualizacao: atualizacao.estado(),
+  }));
+
+  atender('atualizar-produtos', () => produtos.atualizar());
+
+  atender('imprimir-peso', ({ id, gramas }) => {
+    ultimoUso = Date.now();
+    return Impressora.imprimir(store.get('zebra', ''), Etiqueta.zplPeso(acharProduto(id), pesoValido(gramas)));
+  });
+
+  atender('imprimir-produto', ({ id, quantidade }) => {
+    ultimoUso = Date.now();
+    const copias = Math.min(100, Math.max(1, Math.trunc(quantidade) || 1));
+    return Impressora.imprimir(store.get('zebra', ''), Etiqueta.zplProduto(acharProduto(id), copias));
+  });
+
+  atender('comandas', async () => (await Api.comandas(config())).map((c) => ({
+    idpedidovenda: c.idpedidovenda,
+    mesa: c.idmesa || null,
+    nome: c.nome || '',
+  })));
+
+  atender('por-na-comanda', ({ idpedidovenda, id, gramas }) => {
+    const produto = acharProduto(id);
+    const kg = pesoValido(gramas) / 1000;
+    return Api.porNaComanda(config(), {
+      idempresa: Number(config().idEmpresa),
+      idpedidovenda,
+      idproduto: produto.id,
+      quantidade: kg,
+      obs: `${produto.nome} - ${kg.toFixed(3)} kg`,
+    }).then(() => true);
+  });
+
+  atender('imprime-ao-enviar', ({ liga }) => store.set('imprimeAoEnviar', Boolean(liga)));
+
+  atender('ajustes', async () => ({
+    ...ajustes(),
+    portas: await BalancaService.portas(),
+    impressoras: Impressora.impressoras(),
+  }));
+
+  atender('salvar-ajustes', (novo) => {
+    store.set('porta_balanca', String(novo.porta || ''));
+    store.set('zebra', String(novo.impressora || ''));
+    store.set('prefixoAPI', String(novo.prefixoAPI || '').trim());
+    store.set('idEmpresa', String(novo.idEmpresa || '').trim());
+    if (novo.token) store.set('token', String(novo.token).trim());
+    balanca.ligar(store.get('porta_balanca'));
+    return produtos.atualizar();
+  });
+
+  atender('procurar-atualizacao', () => atualizacao.procurar());
+  atender('instalar-atualizacao', () => atualizacao.instalar());
+}
+
+// ---------- partida ----------
+
+function iniciar() {
+  Menu.setApplicationMenu(null);
+  produtos = new Produtos(path.join(app.getPath('userData'), 'produtos.json'), () => Api.produtos(config()));
+  atualizacao = ligarAtualizacao({
+    app,
+    powerMonitor,
+    ultimoUso: () => ultimoUso,
+    avisar: (estado) => avisarTela('atualizacao', estado),
+  });
+  atenderTela();
+  criarJanela();
+  criarBandeja();
+
+  balanca.on('estado', (estado) => avisarTela('balanca', estado));
+  balanca.on('peso', (gramas) => {
+    if (!balanca.automatica) ultimoUso = Date.now();
+    avisarTela('peso', gramas);
+  });
+  balanca.ligar(store.get('porta_balanca', ''));
+
+  const atualizarProdutos = async () => avisarTela('produtos', await produtos.atualizar());
+  atualizarProdutos();
+  setInterval(atualizarProdutos, PRODUTOS_A_CADA_MS);
+}
+
+if (app.requestSingleInstanceLock()) {
+  // clicaram no ícone com o programa já aberto (ou escondido na bandeja)
+  app.on('second-instance', mostrarJanela);
+  app.on('before-quit', () => {
+    saindo = true;
+    balanca.desligar();
+  });
+  app.whenReady().then(iniciar);
 } else {
-    // Esta é a instância principal
-    app.on('second-instance', (event, commandLine, workingDirectory) => {
-        // Se tentarem abrir outra instância, foca na janela existente
-        if (mainWindow) {
-            if (mainWindow.isMinimized()) mainWindow.restore();
-            mainWindow.focus();
-        }
-    });
+  app.quit();
 }
 
-// ==========================================
-// CRIAÇÃO DE JANELAS
-// ==========================================
-
-/**
- * Cria a janela principal (produtos + peso)
- */
-function createMainWindow() {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.focus();
-        return;
-    }
-
-    mainWindow = new BrowserWindow({
-        width: 1000,
-        height: 700,
-        minWidth: 800,
-        minHeight: 600,
-        webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            preload: path.join(__dirname, 'src', 'preload', 'preload.js')
-        },
-        icon: path.join(__dirname, 'assets', 'img', 'balanca.png'),
-        show: false // Mostra apenas quando estiver pronto
-    });
-
-    mainWindow.loadFile(path.join(__dirname, 'assets', 'html', 'main.html'));
-
-    // Mostra janela quando estiver pronta
-    mainWindow.once('ready-to-show', () => {
-        mainWindow.show();
-    });
-
-    mainWindow.on('closed', () => {
-        mainWindow = null;
-    });
-
-    // Previne fechamento - minimiza para tray
-    mainWindow.on('close', (event) => {
-        if (!app.isQuitting) {
-            event.preventDefault();
-            mainWindow.hide();
-        }
-    });
-}
-
-/**
- * Cria a janela de configurações
- */
-function createSettingsWindow() {
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-        settingsWindow.focus();
-        return;
-    }
-
-    settingsWindow = new BrowserWindow({
-        width: 500,
-        height: 450,
-        resizable: false,
-        parent: mainWindow,
-        modal: true,
-        webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            preload: path.join(__dirname, 'src', 'preload', 'preload.js')
-        },
-        icon: path.join(__dirname, 'assets', 'img', 'balanca.png')
-    });
-
-    settingsWindow.loadFile(path.join(__dirname, 'assets', 'html', 'settings.html'));
-    settingsWindow.setMenuBarVisibility(false);
-
-    settingsWindow.on('closed', () => {
-        settingsWindow = null;
-    });
-}
-
-// ==========================================
-// SYSTEM TRAY
-// ==========================================
-
-/**
- * Cria o ícone na bandeja do sistema
- */
-function createTray() {
-    mainTray = new Tray(path.join(__dirname, 'assets', 'img', 'balanca.ico'));
-    
-    const contextMenu = Menu.buildFromTemplate([
-        {
-            label: 'Abrir Gerenciador',
-            click: () => {
-                if (mainWindow) {
-                    mainWindow.show();
-                    mainWindow.focus();
-                } else {
-                    createMainWindow();
-                }
-            }
-        },
-        { type: 'separator' },
-        {
-            label: 'Configurações',
-            click: createSettingsWindow
-        },
-        { type: 'separator' },
-        {
-            label: 'Sair',
-            click: () => {
-                app.isQuitting = true;
-                app.quit();
-            }
-        }
-    ]);
-
-    mainTray.setToolTip('Gerenciador de Balança - Terere Station');
-    mainTray.setContextMenu(contextMenu);
-
-    // Clique duplo abre a janela principal
-    mainTray.on('double-click', () => {
-        if (mainWindow) {
-            mainWindow.show();
-            mainWindow.focus();
-        }
-    });
-}
-
-// ==========================================
-// BALANÇA - CONEXÃO E EVENTOS
-// ==========================================
-
-/**
- * Conecta à balança e configura eventos
- */
-function connectBalanca() {
-    const portaBalanca = store.get('porta_balanca', '');
-    
-    if (!portaBalanca) {
-        showNotification('Atenção', 'Porta da balança não configurada');
-        sendBalancaStatus({ connected: false, port: '' });
-        return;
-    }
-
-    balancaService.connect(portaBalanca)
-        .then(() => {
-            console.log('Balança conectada com sucesso');
-            sendBalancaStatus({ connected: true, port: portaBalanca });
-        })
-        .catch((error) => {
-            console.error('Erro ao conectar balança:', error.message);
-            showNotification('Erro', `Falha ao conectar na porta ${portaBalanca}`);
-            sendBalancaStatus({ connected: false, port: '' });
-        });
-}
-
-/**
- * Configura listeners de eventos da balança
- */
-function setupBalancaListeners() {
-    // Evento de peso recebido
-    balancaService.on('peso', (data) => {
-        console.log('Peso recebido:', data.peso, 'g');
-        
-        // Envia para a janela principal
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('peso-update', { peso: data.peso });
-        }
-    });
-
-    // Evento de conexão
-    balancaService.on('connected', (data) => {
-        console.log('Balança conectada:', data.port);
-        sendBalancaStatus({ connected: true, port: data.port });
-        showNotification('Balança', `Conectado na porta ${data.port}`);
-    });
-
-    // Evento de desconexão
-    balancaService.on('disconnected', () => {
-        console.log('Balança desconectada');
-        sendBalancaStatus({ connected: false, port: '' });
-    });
-
-    // Evento de erro
-    balancaService.on('error', (data) => {
-        console.error('Erro na balança:', data.message);
-    });
-
-    // Evento de status do polling
-    balancaService.on('polling-status', (data) => {
-        console.log('Polling status:', data.supported ? 'SUPORTADO' : 'NÃO SUPORTADO');
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('polling-status', data);
-        }
-        if (data.supported) {
-            showNotification('Balança', '✅ Modo automático ativado! Peso atualiza sozinho.');
-        } else {
-            showNotification('Balança', '⚠️ Modo manual. Aperte ENVIAR na balança para pesar.');
-        }
-    });
-}
-
-/**
- * Envia status da balança para as janelas
- */
-function sendBalancaStatus(status) {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('balanca-status', status);
-    }
-}
-
-// ==========================================
-// IPC HANDLERS
-// ==========================================
-
-function setupIpcHandlers() {
-    // ==========================================
-    // BALANÇA
-    // ==========================================
-    
-    ipcMain.handle('get-balanca-status', () => {
-        return balancaService.getStatus();
-    });
-
-    ipcMain.on('request-balanca-status', (event) => {
-        const status = balancaService.getStatus();
-        mainWindow?.webContents.send('balanca-status', status);
-    });
-
-    // ==========================================
-    // PRODUTOS
-    // ==========================================
-
-    ipcMain.handle('get-produtos', async () => {
-        try {
-            return await printerService.getAllProdutos();
-        } catch (error) {
-            console.error('Erro ao buscar produtos:', error.message);
-            return [];
-        }
-    });
-
-    ipcMain.on('select-produto', (event, produto) => {
-        produtoSelecionado = produto;
-        store.set('codbarra', produto?.cod_barras || '');
-        console.log('Produto selecionado:', produto?.nome);
-    });
-
-    ipcMain.handle('get-produto-selecionado', () => {
-        return produtoSelecionado;
-    });
-
-    // ==========================================
-    // IMPRESSÃO
-    // ==========================================
-
-    ipcMain.handle('print-etiqueta', async (event, data) => {
-        const { peso, produto } = data;
-        return await printerService.printEtiquetaComProduto(peso, produto);
-    });
-
-    ipcMain.handle('print-etiqueta-direta', async (event, data) => {
-        const { produto, quantidade } = data;
-        const qtd = parseInt(quantidade) || 1;
-        
-        // Imprimir a quantidade solicitada
-        for (let i = 0; i < qtd; i++) {
-            await printerService.printEtiquetaDireta(produto.cod_barras);
-        }
-        return true;
-    });
-
-    ipcMain.handle('get-printers', () => {
-        return printerService.constructor.listPrinters();
-    });
-
-    // ==========================================
-    // CONFIGURAÇÕES
-    // ==========================================
-
-    ipcMain.on('save-settings', (event, settings) => {
-        console.log('Salvando configurações:', settings);
-        
-        // Salva no store
-        if (settings.comPort) store.set('porta_balanca', settings.comPort);
-        if (settings.zebra) store.set('zebra', settings.zebra);
-        if (settings.prefixoAPI !== undefined) store.set('prefixoAPI', settings.prefixoAPI);
-        if (settings.idEmpresa !== undefined) store.set('idEmpresa', settings.idEmpresa);
-        if (settings.token !== undefined) store.set('token', settings.token);
-
-        // Reconecta balança se porta mudou
-        balancaService.disconnect();
-        setTimeout(() => connectBalanca(), 500);
-
-        // Atualiza impressora
-        printerService.setPrinter(settings.zebra || '');
-
-        showNotification('Sucesso', 'Configurações salvas com sucesso');
-    });
-
-    ipcMain.handle('get-settings', () => {
-        return {
-            comPort: store.get('porta_balanca', ''),
-            zebra: store.get('zebra', ''),
-            prefixoAPI: store.get('prefixoAPI', ''),
-            idEmpresa: store.get('idEmpresa', ''),
-            token: store.get('token', '')
-        };
-    });
-
-    // ==========================================
-    // COMANDAS / MESAS
-    // ==========================================
-
-    ipcMain.handle('get-comandas', async () => {
-        try {
-            return await ApiService.getComandas();
-        } catch (error) {
-            console.error('Erro ao buscar comandas:', error.message);
-            throw error;
-        }
-    });
-
-    ipcMain.handle('add-produto-comanda', async (event, payload) => {
-        try {
-            return await ApiService.addProdutoComanda(payload);
-        } catch (error) {
-            console.error('Erro ao adicionar produto à comanda:', error.message);
-            throw error;
-        }
-    });
-
-    ipcMain.handle('get-portas', async () => {
-        const BalancaServiceClass = require('./src/services/BalancaService').constructor;
-        return await BalancaServiceClass.listPorts();
-    });
-
-    // ==========================================
-    // JANELAS
-    // ==========================================
-
-    ipcMain.on('open-settings', () => {
-        createSettingsWindow();
-    });
-
-    ipcMain.on('close-window', (event) => {
-        const win = BrowserWindow.fromWebContents(event.sender);
-        if (win) win.close();
-    });
-
-    // ==========================================
-    // NOTIFICAÇÕES
-    // ==========================================
-
-    ipcMain.on('show-notification', (event, data) => {
-        showNotification(data.title, data.body);
-    });
-}
-
-// ==========================================
-// UTILIDADES
-// ==========================================
-
-/**
- * Exibe notificação do sistema
- */
-function showNotification(title, body) {
-    new Notification({ title, body }).show();
-}
-
-// ==========================================
-// APP LIFECYCLE
-// ==========================================
-
-app.on('ready', () => {
-    // Configura handlers IPC
-    setupIpcHandlers();
-    
-    // Configura listeners da balança
-    setupBalancaListeners();
-    
-    // Cria tray
-    createTray();
-    
-    // Cria janela principal
-    createMainWindow();
-    
-    // Conecta à balança
-    connectBalanca();
-    
-    // Configura impressora
-    printerService.setPrinter(store.get('zebra', ''));
-});
-
-app.on('window-all-closed', (e) => {
-    // Previne fechamento do app quando todas janelas são fechadas
-    e.preventDefault();
-});
-
-app.on('before-quit', () => {
-    app.isQuitting = true;
-    balancaService.disconnect();
-});
-
-app.on('activate', () => {
-    // macOS: recria janela quando clica no dock
-    if (mainWindow === null) {
-        createMainWindow();
-    }
-});
-
-// Tratamento de erros não capturados
-process.on('uncaughtException', (error) => {
-    console.error('Erro não tratado:', error.message);
-    showNotification('Erro', error.message);
-});
+process.on('uncaughtException', (erro) => console.error('Erro não tratado:', erro));

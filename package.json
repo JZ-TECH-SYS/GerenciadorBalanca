@@ -18,7 +18,7 @@
     "dist:windows": "electron-builder --windows --publish never",
     "bump": "node script/bumpVersion.js",
     "postinstall": "electron-builder install-app-deps",
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "devDependencies": {
     "electron": "^26.0.0",

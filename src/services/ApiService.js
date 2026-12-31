@@ -1,121 +1,33 @@
-/**
- * ApiService.js
- * Serviço centralizado para comunicação com a API
- * Todas as requisições incluem Authorization Bearer token
- */
-
-const axios = require('axios');
-const Store = require('electron-store');
-const store = new Store();
-
-class ApiService {
-    /**
-     * Retorna as configurações da API
-     * @returns {Object} - { prefixoAPI, idEmpresa, token }
-     */
-    static getConfig() {
-        return {
-            prefixoAPI: store.get('prefixoAPI', ''),
-            idEmpresa: store.get('idEmpresa', ''),
-            token: store.get('token', '')
-        };
-    }
-
-    /**
-     * Cria headers com Authorization Bearer
-     * @returns {Object}
-     */
-    static getHeaders() {
-        const { token } = this.getConfig();
-        return {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-        };
-    }
-
-    /**
-     * Busca produtos (balance) da empresa
-     * GET {prefixo}{idEmpresa}/getBalance
-     * @returns {Promise<Array>}
-     */
-    static async getBalance() {
-        const { prefixoAPI, idEmpresa } = this.getConfig();
-        
-        if (!prefixoAPI || !idEmpresa) {
-            console.warn('ApiService: prefixoAPI ou idEmpresa não configurados');
-            return [];
-        }
-
-        const url = `${prefixoAPI}${idEmpresa}/getBalance`;
-        
-        try {
-            console.log('ApiService.getBalance:', url);
-            const response = await axios.get(url, { headers: this.getHeaders() });
-            return response.data.result || response.data || [];
-        } catch (error) {
-            console.error('Erro ao buscar produtos (getBalance):', error.message);
-            if (error.response?.status === 401) {
-                throw new Error('Token inválido ou expirado');
-            }
-            throw error;
-        }
-    }
-
-    /**
-     * Busca comandas/mesas abertas
-     * GET {prefixo}list/{idEmpresa}/comandabalance
-     * @returns {Promise<Array>}
-     */
-    static async getComandas() {
-        const { prefixoAPI, idEmpresa } = this.getConfig();
-        
-        if (!prefixoAPI || !idEmpresa) {
-            console.warn('ApiService: prefixoAPI ou idEmpresa não configurados');
-            return [];
-        }
-
-        const url = `${prefixoAPI}list/${idEmpresa}/comandabalance`;
-        
-        try {
-            console.log('ApiService.getComandas:', url);
-            const response = await axios.get(url, { headers: this.getHeaders() });
-            return response.data.result || response.data || [];
-        } catch (error) {
-            console.error('Erro ao buscar comandas:', error.message);
-            if (error.response?.status === 401) {
-                throw new Error('Token inválido ou expirado');
-            }
-            throw error;
-        }
-    }
-
-    /**
-     * Adiciona produto à comanda
-     * POST {prefixo}add/comandabalance
-     * @param {Object} payload - Dados do produto/comanda
-     * @returns {Promise<Object>}
-     */
-    static async addProdutoComanda(payload) {
-        const { prefixoAPI } = this.getConfig();
-        
-        if (!prefixoAPI) {
-            throw new Error('Prefixo da API não configurado');
-        }
-
-        const url = `${prefixoAPI}add/comandabalance`;
-        
-        try {
-            console.log('ApiService.addProdutoComanda:', url, payload);
-            const response = await axios.post(url, payload, { headers: this.getHeaders() });
-            return response.data;
-        } catch (error) {
-            console.error('Erro ao adicionar produto à comanda:', error.message);
-            if (error.response?.status === 401) {
-                throw new Error('Token inválido ou expirado');
-            }
-            throw error;
-        }
-    }
+/** Rotas do ClickExpress usadas pela balança. `config` = { prefixoAPI, idEmpresa, token }. */
+async function chamar(config, caminho, corpo) {
+  if (!config.prefixoAPI || !config.idEmpresa) {
+    throw new Error('Falta ligar o programa ao ClickExpress. Preencha em Configurações.');
+  }
+  let resposta;
+  try {
+    resposta = await fetch(config.prefixoAPI.replace(/\/*$/, '/') + caminho, {
+      method: corpo ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
+      body: corpo ? JSON.stringify(corpo) : undefined,
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (erro) {
+    console.error('API:', caminho, erro.message);
+    throw new Error('Sem internet ou o ClickExpress não respondeu.');
+  }
+  const dados = await resposta.json().catch(() => null);
+  if (resposta.status === 401) {
+    throw new Error('O ClickExpress não aceitou o token. Confira em Configurações.');
+  }
+  if (!resposta.ok || !dados || dados.error) {
+    console.error('API:', caminho, resposta.status, dados && dados.error);
+    throw new Error(dados && typeof dados.error === 'string' ? dados.error : 'O ClickExpress não respondeu direito. Tente de novo.');
+  }
+  return dados.result;
 }
 
-module.exports = ApiService;
+module.exports = {
+  produtos: (config) => chamar(config, `${config.idEmpresa}/getBalance`),
+  comandas: (config) => chamar(config, `list/${config.idEmpresa}/comandabalance`),
+  porNaComanda: (config, item) => chamar(config, 'add/comandabalance', item),
+};

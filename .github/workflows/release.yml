@@ -61,15 +61,24 @@ jobs:
       - name: Build (electron-builder)
         run: npm run build
 
+      - name: Ensaio no Windows (por cima da versão publicada)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --pattern '*.exe' --dir publicada
+          npm install --no-save --ignore-scripts playwright-core@1.66.1
+          node script/ensaio-windows.mjs publicada/*.exe
+
       - name: Guardar o instalador (sem publicar)
-        if: github.ref != 'refs/heads/main'
+        if: always() && github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: instalador
           path: |
             dist/*.exe
             dist/latest.yml
-            dist/win-unpacked
+            ensaio
           retention-days: 7
 
       - name: Release
