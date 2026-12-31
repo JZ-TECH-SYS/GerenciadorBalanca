@@ -272,10 +272,8 @@ function iniciar() {
 
   buscarProdutos();
 
-  // o computador dormiu: a porta da balança parece aberta, mas não chega mais nada por ela
   powerMonitor.on('resume', () => {
-    balanca.desligar();
-    balanca.ligar(store.get('porta_balanca', ''));
+    balanca.reabrir();
     buscarProdutos();
   });
 }

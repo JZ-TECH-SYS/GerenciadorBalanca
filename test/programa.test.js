@@ -193,7 +193,8 @@ test('cabo em outra entrada USB: acha a balança sozinha, e a porta gravada não
 test('outro programa com a balança: a tela fica sabendo', async () => {
   PortaFalsa.ligadas = [];
   PortaFalsa.erro = 'Access denied';
-  PortaFalsa.todas.at(-1).emit('close');
+  PortaFalsa.todas.at(-1).emit('error', new Error('Reading from COM port (ReadIOCompletion): Access denied'));
+  assert.equal(doCanal('balanca').at(-1).ocupada, false, 'cabo puxado não é outro programa');
   while (!doCanal('balanca').at(-1).ocupada) await espera(50);
   PortaFalsa.ligadas = [{ path: 'COM3', vendorId: '1A86' }];
   while (!doCanal('balanca').at(-1).conectada) await espera(50);
@@ -201,12 +202,11 @@ test('outro programa com a balança: a tela fica sabendo', async () => {
 });
 
 test('o computador dormiu e acordou: abre a porta de novo', async () => {
-  const antes = PortaFalsa.todas.length;
+  const dormiu = PortaFalsa.todas.at(-1);
   powerMonitor.emit('resume');
-  await espera(20);
-  assert.equal(PortaFalsa.todas.length, antes + 1);
-  assert.equal(PortaFalsa.todas.at(-2).isOpen, false);
-  assert.equal(doCanal('balanca').at(-1).conectada, true);
+  assert.equal(dormiu.isOpen, false);
+  while (!doCanal('balanca').at(-1).conectada) await espera(50);
+  assert.notEqual(PortaFalsa.todas.at(-1), dormiu);
 });
 
 test('impressora desligada: a etiqueta fica na fila, a tela avisa e depois sabe que saiu', async () => {

@@ -48,6 +48,11 @@ class BalancaService extends EventEmitter {
     if (porta && porta.isOpen) porta.close(() => {});
   }
 
+  /** Fecha e abre de novo: depois de o computador dormir, a porta parece aberta e não chega mais nada por ela. */
+  reabrir() {
+    if (this.nome) this._caiu(this.porta);
+  }
+
   estado() {
     return { porta: this.nome, conectada: this.conectada, ocupada: this.ocupada, automatica: this.automatica };
   }
@@ -81,7 +86,8 @@ class BalancaService extends EventEmitter {
     if (porta !== this.porta) return; // porta que já foi trocada
     if (erro) console.error('Balança:', erro.message);
     this.desligar();
-    this.ocupada = Boolean(erro) && /access denied/i.test(erro.message);
+    // só vale ao abrir: puxar o cabo também dá "access denied", mas na leitura
+    this.ocupada = Boolean(erro) && /opening .*access denied/i.test(erro.message);
     this.emit('estado', this.estado());
     this.religar = setTimeout(() => this._religar(), this.religarMs);
   }
