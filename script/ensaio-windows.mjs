@@ -59,7 +59,7 @@ const SABOR = { idproduto: 1, nome: 'menta do ensaio granel', preco: 35, cod_bar
 const ACENTO = { idproduto: 2, nome: 'limão do ensaio granel', preco: 35, cod_barras: '103' };
 let buscas = 0;
 const servidor = http.createServer((req, res) => {
-  const arquivo = path.basename(decodeURIComponent(req.url));
+  const arquivo = path.basename(decodeURIComponent(new URL(req.url, 'http://localhost').pathname));
   if (req.url.startsWith('/atualizacao/')) {
     if (arquivo === 'latest.yml') return res.end(fs.readFileSync('dist/latest.yml', 'utf8').replace(/^version: .*/m, 'version: 99.0.0'));
     if (!fs.existsSync(path.join('dist', arquivo))) return res.writeHead(404).end();
@@ -88,6 +88,7 @@ async function abrir(exe) {
   const inicio = Date.now();
   const programa = await _electron.launch({ executablePath: exe });
   const tela = await programa.firstWindow();
+  programa.on('console', (m) => console.log('[programa]', m.text()));
   tela.on('console', (m) => console.log('[tela]', m.text()));
   tela.on('pageerror', (e) => console.log('[tela]', e.message));
   await tela.getByText(/menta do ensaio/i).first().waitFor().catch((erro) => { fotografarWindows('abrir'); throw erro; });
