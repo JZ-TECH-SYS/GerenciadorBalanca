@@ -111,7 +111,7 @@ body[data-aba="etiquetas"] .so-balanca { display: none; }
 .campo.falta.agora { border-color: var(--folha); color: var(--tinta); font-weight: 600; }
 .total { display: flex; justify-content: space-between; align-items: baseline; padding-top: 8px; border-top: 2px dashed var(--linha); font-size: 21px; }
 .total strong { font-size: clamp(34px, 7vh, 50px); line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
-body[data-aba="etiquetas"] .total { flex: 1; flex-direction: column; justify-content: center; gap: 8px; }
+body[data-aba="etiquetas"] .total { border: 0; flex: 1; flex-direction: column; justify-content: center; gap: 8px; }
 body[data-aba="etiquetas"] .total strong { font-size: clamp(44px, 10vh, 68px); }
 .codigo { display: flex; align-items: center; gap: 12px; height: 26px; font-size: 15px; color: var(--tinta-2); font-variant-numeric: tabular-nums; }
 .codigo:not(:empty)::before { content: ""; flex: 1; height: 100%; background: repeating-linear-gradient(90deg, var(--tinta) 0 2px, transparent 2px 5px, var(--tinta) 5px 9px, transparent 9px 11px, var(--tinta) 11px 12px, transparent 12px 16px, var(--tinta) 16px 19px, transparent 19px 21px); }

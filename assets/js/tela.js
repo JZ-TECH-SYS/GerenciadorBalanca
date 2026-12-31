@@ -258,7 +258,8 @@ function pintar() {
     $('peso').append(kg);
   } else {
     let texto = 'Aperte ENVIA na balança';
-    if (!balanca.conectada) texto = 'Balança sem conexão: confira o cabo';
+    if (!balanca.porta) texto = 'Escolha a balança em Configurações';
+    else if (!balanca.conectada) texto = 'Balança sem conexão: confira o cabo';
     else if (balanca.automatica) texto = 'Ponha o produto na balança';
     campo($('peso'), texto, true, Boolean(produto));
   }
