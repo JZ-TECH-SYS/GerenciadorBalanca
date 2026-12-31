@@ -199,7 +199,11 @@ async function imprimir() {
   if (aba === 'balanca' && gramas === tela.gramas) tela.impressa = true;
   tela.enviada = true;
   clearTimeout(imprimir.relogio);
-  imprimir.relogio = setTimeout(() => { tela.enviada = false; pintar(); }, ENVIADA_MS);
+  imprimir.relogio = setTimeout(() => {
+    tela.enviada = false;
+    if (tela.quantidade === quantidade) tela.quantidade = 1; // um toque sem querer não repete as 20
+    pintar();
+  }, ENVIADA_MS);
   $('etiqueta').classList.remove('saiu');
   void $('etiqueta').offsetWidth; // recomeça a animação
   $('etiqueta').classList.add('saiu');
