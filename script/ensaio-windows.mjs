@@ -10,7 +10,8 @@
  * O ClickExpress é de mentira (localhost) e a impressora escreve num arquivo.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -29,8 +30,20 @@ const papel = path.join(pasta, 'etiqueta.prn');
 fs.mkdirSync(pasta, { recursive: true });
 
 const powershell = (comando) => execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference='Stop'; ${comando}`], { encoding: 'utf8' }).trim();
-const instalar = (exe) => execFileSync(exe, ['/S'], { timeout: 180000 });
 const feito = (texto) => console.log(`ok  ${texto}`);
+
+async function instalar(exe) {
+  const [codigo] = await Promise.race([once(spawn(exe, ['/S'], { stdio: 'ignore' }), 'exit'), espera(120000, ['parou no meio'])]);
+  if (codigo === 0) return;
+  fotografarWindows('instalador');
+  throw new Error(`Instalador ${path.basename(exe)}: ${codigo}`);
+}
+
+/** O que está aberto no Windows quando algo trava: a foto fica com o instalador, nos arquivos da rodada. */
+function fotografarWindows(nome) {
+  console.log(powershell("Get-Process | Where-Object { $_.Name -match 'Balanca|Uninstall|Setup|old-un|Un_' } | Format-Table Id, Name, MainWindowTitle, Path -AutoSize | Out-String -Width 220"));
+  powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $t = [System.Windows.Forms.SystemInformation]::VirtualScreen; $b = New-Object System.Drawing.Bitmap $t.Width, $t.Height; [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save('${path.join(pasta, `${nome}.png`)}')`);
+}
 
 async function ate(oQue, condicao, ms = 60000) {
   for (const fim = Date.now() + ms; Date.now() < fim; await espera(200)) {
@@ -102,7 +115,7 @@ const perfil = path.join(process.env.APPDATA, 'gerenciador-balanca');
 fs.mkdirSync(perfil, { recursive: true });
 fs.writeFileSync(path.join(perfil, 'config.json'), JSON.stringify({ porta_balanca: 'COM3', zebra: IMPRESSORA, prefixoAPI: endereco, idEmpresa: '4', token: 'ensaio' }));
 
-instalar(publicado);
+await instalar(publicado);
 const [antes] = instalados();
 await (await abrir(antes)).programa.evaluate(() => process.exit(0)).catch(() => {}); // a 1ª abertura é mais lenta: não conta
 await espera(2000);
@@ -113,7 +126,7 @@ const etiquetaVelha = await noPapel(() => (versaoVelha.startsWith('3.') // a tel
   : pesarEImprimir(velha.tela, 'Menta')));
 feito(`${versaoVelha} instalada, aberta em ${velha.ms} ms e imprimindo`);
 
-instalar(novo); // com a antiga ainda aberta, como vai estar na loja
+await instalar(novo); // com a antiga ainda aberta, como vai estar na loja
 assert.deepEqual(instalados(), [antes], 'a nova tem que ficar no lugar da antiga');
 await (await abrir(antes)).programa.evaluate(() => process.exit(0)).catch(() => {});
 await espera(2000);
