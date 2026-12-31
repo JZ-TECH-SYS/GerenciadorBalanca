@@ -1,8 +1,11 @@
 name: Build & Release
 
+# main: monta o instalador e publica a versão do package.json, se a tag ainda não existir.
+# PR ou "Run workflow" em outro ramo: só monta e guarda o instalador por 7 dias, sem publicar.
 on:
   push:
     branches: ['main']
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -10,7 +13,10 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    # Fixo de propósito: "printer" e "serialport" são compilados aqui e pedem o Visual Studio 2022
+    # (.npmrc) e um Python com distutils (até o 3.11). O "windows-latest" troca de versão sozinho.
+    runs-on: windows-2022
+    timeout-minutes: 40
     if: github.actor != 'github-actions[bot]'
     env:
       NPM_CONFIG_LEGACY_PEER_DEPS: true
@@ -25,8 +31,16 @@ jobs:
         with:
           node-version: 20
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Install dependencies
         run: npm install --legacy-peer-deps
+
+      - name: Testes
+        run: npm test
 
       - name: Read version
         id: pkg
@@ -46,13 +60,30 @@ jobs:
           fi
 
       - name: Build (electron-builder)
-        if: steps.check_tag.outputs.exists == 'false'
         run: npm run build
+
+      - name: Ensaio no Windows (por cima da versão publicada)
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --pattern '*.exe' --dir publicada
+          npm install --no-save --ignore-scripts playwright-core@1.66.1
+          node script/ensaio-windows.mjs publicada/*.exe
+
+      - name: Guardar o instalador (sem publicar)
+        if: always() && github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: |
+            dist/*.exe
+            dist/latest.yml
+            ensaio
+          retention-days: 7
 
       - name: Release
-        if: steps.check_tag.outputs.exists == 'false'
+        if: github.ref == 'refs/heads/main' && steps.check_tag.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.pkg.outputs.version }}
@@ -61,6 +92,7 @@ jobs:
           generate_release_notes: true
           files: |
             dist/*.exe
+            dist/*.exe.blockmap
             dist/latest.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

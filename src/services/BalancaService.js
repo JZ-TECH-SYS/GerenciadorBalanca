@@ -1,312 +1,156 @@
 /**
- * BalancaService.js
- * Serviço de comunicação com a balança Urano UDC-CO via porta serial
- * Suporta polling ativo e recepção de dados via botão físico
+ * Conversa com a balança Urano UDC-CO pela porta serial.
+ *
+ * Na loja ela só manda o peso quando a pessoa aperta ENVIA. Ao ligar, o programa pergunta por 3 s se ela
+ * responde sozinha; se responder, o peso passa a chegar o tempo todo (automatica = true).
+ * Se o cabo sair ou a porta não abrir, tenta de novo sozinho até conseguir, inclusive com o cabo em outra entrada USB.
  */
+const { EventEmitter } = require('events');
 
-const SerialPort = require("serialport");
-const { EventEmitter } = require("events");
+const CONFIG = { baudRate: 9600, dataBits: 8, parity: 'none', stopBits: 2 };
+const PERGUNTA = '$\r\n';
+const PERGUNTA_A_CADA_MS = 500;
+const TESTE_MS = 3000;
 
 class BalancaService extends EventEmitter {
   constructor() {
     super();
-    this.port = null;
-    this.portName = "";
-    this.isConnected = false;
-    this.pollingInterval = null;
-    this.accumulatedData = "";
-    this.pollingSupported = false; // Flag para indicar se polling funciona
-    this.pollingTestTimeout = null;
-    this.pollingTestResponses = 0;
-
-    // Configuração da porta serial para Urano UDC-CO
-    this.serialConfig = {
-      baudRate: 9600,
-      dataBits: 8,
-      parity: "none",
-      stopBits: 2,
-    };
-
-    // Intervalo de polling em milissegundos
-    this.POLLING_INTERVAL_MS = 500;
-    
-    // Tempo para testar se polling funciona (3 segundos)
-    this.POLLING_TEST_DURATION_MS = 3000;
-
-    // Comandos para solicitar peso (tentar diferentes protocolos)
-    this.POLL_COMMANDS = ["$", "P", "\x05"]; // ENQ, P, $
-    this.currentCommandIndex = 0;
+    this.nome = ''; // a porta gravada nas configurações
+    this.caminho = ''; // a porta em uso: muda quando ligam o cabo em outra entrada
+    this.porta = null;
+    this.conectada = false;
+    this.ocupada = false; // outro programa está com a balança
+    this.automatica = null; // null = ainda não se sabe
+    this.recebido = '';
+    this.respostas = 0;
+    this.religarMs = 3000;
   }
 
-  /**
-   * Conecta à porta serial da balança
-   * @param {string} portName - Nome da porta (ex: 'COM3')
-   * @returns {Promise<boolean>}
-   */
-  connect(portName) {
-    return new Promise((resolve, reject) => {
-      if (this.isConnected) {
-        this.disconnect();
-      }
-
-      if (!portName) {
-        this.emit("error", { message: "Porta COM não configurada" });
-        return reject(new Error("Porta COM não configurada"));
-      }
-
-      this.portName = portName;
-
-      try {
-        this.port = new SerialPort(portName, this.serialConfig, (err) => {
-          if (err) {
-            this.emit("error", {
-              message: `Erro ao abrir porta ${portName}: ${err.message}`,
-            });
-            this.isConnected = false;
-            return reject(err);
-          }
-
-          this.isConnected = true;
-          this.emit("connected", { port: portName });
-          this._setupDataListener();
-          
-          // Testar se polling é suportado
-          this._testPollingSupport();
-          
-          resolve(true);
-        });
-
-        this.port.on("error", (err) => {
-          console.error("Erro na porta serial:", err.message);
-          this.emit("error", { message: err.message });
-          this.isConnected = false;
-        });
-
-        this.port.on("close", () => {
-          console.log("Porta serial fechada");
-          this.isConnected = false;
-          this._stopPolling();
-          this.emit("disconnected");
-        });
-      } catch (error) {
-        this.emit("error", { message: error.message });
-        reject(error);
-      }
-    });
+  /** Usa esta porta (ex.: COM3). Se já é ela e está ligada, não mexe. */
+  ligar(nome) {
+    if (nome === this.nome && this.conectada) return;
+    this.desligar();
+    this.nome = nome || '';
+    this.caminho = this.nome;
+    this.ocupada = false;
+    this.automatica = null;
+    if (this.nome) this._abrir();
+    else this.emit('estado', this.estado());
   }
 
-  /**
-   * Desconecta da porta serial
-   */
-  disconnect() {
-    this._stopPolling();
-
-    if (this.port && this.port.isOpen) {
-      this.port.close((err) => {
-        if (err) {
-          console.error("Erro ao fechar porta:", err.message);
-        } else {
-          console.log("Porta serial fechada com sucesso");
-        }
-      });
-    }
-
-    this.isConnected = false;
-    this.port = null;
+  desligar() {
+    clearTimeout(this.religar);
+    this.religar = null;
+    this._pararDePerguntar();
+    const porta = this.porta;
+    this.porta = null; // antes de fechar: o aviso de "fechou" desta porta não conta mais
+    this.conectada = false;
+    if (porta && porta.isOpen) porta.close(() => {});
   }
 
-  /**
-   * Configura o listener de dados da porta serial
-   * @private
-   */
-  _setupDataListener() {
-    if (!this.port) return;
-
-    this.port.on("data", (data) => {
-      const strData = data.toString().trim();
-      this.accumulatedData += strData;
-
-      // Processa quando recebe indicador de fim (g para gramas)
-      if (this.accumulatedData.includes("g")) {
-        const peso = this._parseWeight(this.accumulatedData);
-        if (peso !== null) {
-          this.emit("peso", { peso, raw: this.accumulatedData });
-        }
-        this.accumulatedData = "";
-      }
-    });
+  /** Fecha e abre de novo: depois de o computador dormir, a porta parece aberta e não chega mais nada por ela. */
+  reabrir() {
+    if (this.nome) this._caiu(this.porta);
   }
 
-  /**
-   * Extrai o peso dos dados recebidos
-   * @param {string} data - Dados brutos da balança
-   * @returns {number|null} - Peso em gramas ou null se inválido
-   * @private
-   */
-  _parseWeight(data) {
-    // Formato esperado: "PESO: 1500g" ou variações
-    const patterns = [
-      /PESO:\s*(\d+)g/i, // PESO: 1500g
-      /(\d+)\s*g/i, // 1500g ou 1500 g
-      /(\d+\.?\d*)\s*kg/i, // 1.5kg (converter para g)
-    ];
-
-    for (const pattern of patterns) {
-      const match = data.match(pattern);
-      if (match) {
-        let peso = parseFloat(match[1]);
-        // Se for kg, converter para g
-        if (pattern.source.includes("kg")) {
-          peso = peso * 1000;
-        }
-        return Math.round(peso);
-      }
-    }
-
-    return null;
+  estado() {
+    return { porta: this.nome, conectada: this.conectada, ocupada: this.ocupada, automatica: this.automatica };
   }
 
-  /**
-   * Inicia o polling para solicitar peso periodicamente
-   * @private
-   */
-  _startPolling() {
-    if (this.pollingInterval) {
-      this._stopPolling();
-    }
-
-    this.pollingInterval = setInterval(() => {
-      this._requestWeight();
-    }, this.POLLING_INTERVAL_MS);
-
-    console.log(`Polling iniciado a cada ${this.POLLING_INTERVAL_MS}ms`);
-  }
-
-  /**
-   * Testa se a balança suporta polling
-   * Envia comandos e espera resposta por alguns segundos
-   * @private
-   */
-  _testPollingSupport() {
-    console.log("Testando suporte a polling...");
-    this.pollingTestResponses = 0;
-    this.pollingSupported = false;
-    
-    // Listener temporário para contar respostas durante o teste
-    const testListener = (data) => {
-      this.pollingTestResponses++;
-      console.log(`Polling teste: recebeu resposta ${this.pollingTestResponses}`);
-    };
-    
-    this.on('peso', testListener);
-    
-    // Inicia polling para teste
-    this._startPolling();
-    
-    // Após o tempo de teste, verifica se recebeu respostas
-    this.pollingTestTimeout = setTimeout(() => {
-      this.removeListener('peso', testListener);
-      
-      // Se recebeu pelo menos 2 respostas, polling funciona
-      if (this.pollingTestResponses >= 2) {
-        this.pollingSupported = true;
-        console.log("✅ Polling SUPORTADO! Balança responde a comandos.");
-        this.emit("polling-status", { supported: true });
-        // Continua com polling
-      } else {
-        this.pollingSupported = false;
-        console.log("⚠️ Polling NÃO suportado. Modo manual ativado.");
-        this._stopPolling();
-        this.emit("polling-status", { supported: false });
-        // Para o polling, vai funcionar só com botão ENVIAR da balança
-      }
-    }, this.POLLING_TEST_DURATION_MS);
-  }
-
-  /**
-   * Para o polling
-   * @private
-   */
-  _stopPolling() {
-    if (this.pollingInterval) {
-      clearInterval(this.pollingInterval);
-      this.pollingInterval = null;
-      console.log("Polling parado");
-    }
-  }
-
-  /**
-   * Envia comando para solicitar peso da balança
-   * @private
-   */
-  _requestWeight() {
-    if (!this.port || !this.port.isOpen) return;
-
-    // Tenta diferentes comandos de polling
-    const command = this.POLL_COMMANDS[this.currentCommandIndex];
-
-    this.port.write(command + "\r\n", (err) => {
-      if (err) {
-        console.error("Erro ao enviar comando de polling:", err.message);
-        // Tenta próximo comando na próxima tentativa
-        this.currentCommandIndex =
-          (this.currentCommandIndex + 1) % this.POLL_COMMANDS.length;
-      }
-    });
-  }
-
-  /**
-   * Solicita peso manualmente (para teste)
-   * @returns {Promise<void>}
-   */
-  requestPeso() {
-    return new Promise((resolve, reject) => {
-      if (!this.port || !this.port.isOpen) {
-        return reject(new Error("Porta não conectada"));
-      }
-
-      this.port.write("$\r\n", (err) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve();
-        }
-      });
-    });
-  }
-
-  /**
-   * Lista as portas seriais disponíveis
-   * @returns {Promise<Array>}
-   */
-  static async listPorts() {
+  _abrir() {
+    let porta = null;
     try {
-      const ports = await SerialPort.list();
-      return ports.map((port) => ({
-        path: port.path,
-        manufacturer: port.manufacturer || "Desconhecido",
-        vendorId: port.vendorId,
-        productId: port.productId,
-      }));
-    } catch (error) {
-      console.error("Erro ao listar portas:", error.message);
-      return [];
+      const SerialPort = require('serialport');
+      porta = new SerialPort(this.caminho, CONFIG, (erro) => (erro ? this._caiu(porta, erro) : this._abriu(porta)));
+      this.porta = porta;
+      porta.on('error', (erro) => this._caiu(porta, erro));
+      porta.on('close', () => this._caiu(porta));
+      porta.on('data', (dados) => this._recebeu(dados));
+    } catch (erro) {
+      this.porta = porta;
+      this._caiu(porta, erro);
     }
   }
 
-  /**
-   * Verifica se está conectado
-   * @returns {boolean}
-   */
-  getStatus() {
-    return {
-      connected: this.isConnected,
-      port: this.portName,
-      polling: this.pollingInterval !== null,
-      pollingSupported: this.pollingSupported,
-    };
+  _abriu(porta) {
+    if (porta !== this.porta) return;
+    this.conectada = true;
+    this.ocupada = false;
+    this.recebido = '';
+    if (this.automatica === null) this._testar();
+    else if (this.automatica) this._perguntarSempre();
+    this.emit('estado', this.estado());
+  }
+
+  _caiu(porta, erro) {
+    if (porta !== this.porta) return; // porta que já foi trocada
+    if (erro) console.error('Balança:', erro.message);
+    this.desligar();
+    // só vale ao abrir: puxar o cabo também dá "access denied", mas na leitura
+    this.ocupada = Boolean(erro) && /opening .*access denied/i.test(erro.message);
+    this.emit('estado', this.estado());
+    this.religar = setTimeout(() => this._religar(), this.religarMs);
+  }
+
+  async _religar() {
+    const vez = this.religar;
+    const caminho = await this._acharPorta().catch(() => this.nome);
+    if (vez !== this.religar) return; // trocaram a porta enquanto procurava
+    this.caminho = caminho;
+    this._abrir();
+  }
+
+  /** Em outra entrada USB o Windows dá outro número (COM3 vira COM5). Se a gravada sumiu e só há uma porta USB, é ela. */
+  async _acharPorta() {
+    const portas = await require('serialport').list();
+    const usb = portas.filter((p) => p.vendorId);
+    return usb.length === 1 && !portas.some((p) => p.path === this.nome) ? usb[0].path : this.nome;
+  }
+
+  _recebeu(dados) {
+    this.recebido += dados.toString().trim();
+    if (!this.recebido.includes('g')) return; // ainda falta o fim ("g" de gramas)
+    const gramas = BalancaService.lerPeso(this.recebido);
+    this.recebido = '';
+    if (gramas === null) return;
+    this.respostas += 1;
+    this.emit('peso', gramas);
+  }
+
+  /** "PESO: 1500g", "1500 g" ou "1.5kg" → gramas. */
+  static lerPeso(texto) {
+    const g = texto.match(/PESO:\s*(\d+)g/i) || texto.match(/(\d+)\s*g/i);
+    if (g) return Number(g[1]);
+    const kg = texto.match(/(\d+\.?\d*)\s*kg/i);
+    return kg ? Math.round(parseFloat(kg[1]) * 1000) : null;
+  }
+
+  _testar() {
+    this.respostas = 0;
+    this._perguntarSempre();
+    this.teste = setTimeout(() => {
+      this.automatica = this.respostas >= 2;
+      if (!this.automatica) this._pararDePerguntar();
+      this.emit('estado', this.estado());
+    }, TESTE_MS);
+  }
+
+  _perguntarSempre() {
+    clearInterval(this.pergunta);
+    this.pergunta = setInterval(() => {
+      if (this.porta && this.porta.isOpen) this.porta.write(PERGUNTA, () => {});
+    }, PERGUNTA_A_CADA_MS);
+  }
+
+  _pararDePerguntar() {
+    clearInterval(this.pergunta);
+    clearTimeout(this.teste);
+  }
+
+  static async portas() {
+    const portas = await require('serialport').list();
+    return portas.map((p) => ({ nome: p.path, fabricante: p.manufacturer || '' }));
   }
 }
 
-// Exporta instância singleton
-module.exports = new BalancaService();
+module.exports = BalancaService;
