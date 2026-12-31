@@ -68,6 +68,8 @@ function instalados() {
     .filter((exe) => fs.existsSync(exe));
 }
 
+const versao = (exe) => powershell(`(Get-Item '${exe}').VersionInfo.ProductVersion`).replace(/(\d+\.\d+\.\d+)\.0$/, '$1');
+
 /** Abre e espera os produtos na tela. Devolve também quanto demorou. */
 async function abrir(exe) {
   const inicio = Date.now();
@@ -105,7 +107,7 @@ const [antes] = instalados();
 await (await abrir(antes)).programa.evaluate(() => process.exit(0)).catch(() => {}); // a 1ª abertura é mais lenta: não conta
 await espera(2000);
 const velha = await abrir(antes);
-const versaoVelha = await velha.programa.evaluate(({ app }) => app.getVersion());
+const versaoVelha = versao(antes);
 const etiquetaVelha = await noPapel(() => (versaoVelha.startsWith('3.') // a tela antiga era outra
   ? velha.tela.evaluate((produto) => window.electronAPI.printEtiqueta({ peso: 284, produto }), SABOR)
   : pesarEImprimir(velha.tela, 'Menta')));
@@ -116,7 +118,7 @@ assert.deepEqual(instalados(), [antes], 'a nova tem que ficar no lugar da antiga
 await (await abrir(antes)).programa.evaluate(() => process.exit(0)).catch(() => {});
 await espera(2000);
 let { programa, tela, ms } = await abrir(antes);
-assert.equal(await programa.evaluate(({ app }) => app.getVersion()), version);
+assert.equal(versao(antes), version);
 feito(`${version} instalada por cima, com a antiga aberta; abriu em ${ms} ms`);
 
 const { dados: ajustes } = await tela.evaluate(() => window.programa.ajustes());
