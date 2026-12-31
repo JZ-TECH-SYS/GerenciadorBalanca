@@ -1,6 +1,6 @@
 'use strict';
 
-const { programa, Etiqueta } = window;
+// `programa` (preload.js) e `Etiqueta` (etiqueta.js) já são globais. Não redeclare: o Electron tranca o nome e a tela não abre.
 const $ = (id) => document.getElementById(id);
 
 // Depois deste tempo sem ninguém mexer, o peso some da tela: o próximo cliente nunca pega o peso do anterior.

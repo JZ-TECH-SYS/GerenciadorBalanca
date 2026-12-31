@@ -88,7 +88,9 @@ async function abrir(exe) {
   const inicio = Date.now();
   const programa = await _electron.launch({ executablePath: exe });
   const tela = await programa.firstWindow();
-  await tela.getByText(/menta do ensaio/i).first().waitFor();
+  tela.on('console', (m) => console.log('[tela]', m.text()));
+  tela.on('pageerror', (e) => console.log('[tela]', e.message));
+  await tela.getByText(/menta do ensaio/i).first().waitFor().catch((erro) => { fotografarWindows('abrir'); throw erro; });
   return { programa, tela, ms: Date.now() - inicio };
 }
 
