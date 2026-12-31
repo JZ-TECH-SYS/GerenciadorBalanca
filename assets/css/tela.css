@@ -54,8 +54,8 @@ body[data-aba="etiquetas"] .so-balanca { display: none; }
 .busca { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding-left: 14px; border: 2px solid var(--linha); border-radius: var(--raio); background: var(--papel); color: var(--tinta-2); }
 .busca:focus-within { border-color: var(--folha); }
 .busca svg { flex: none; }
-.busca input { flex: 1; min-width: 0; height: 48px; border: 0; background: none; outline: 0; font-size: 19px; color: var(--tinta); user-select: text; }
-.busca input::placeholder { color: #5f6e66; }
+.busca input { flex: 1; min-width: 0; height: 48px; text-overflow: ellipsis; border: 0; background: none; outline: 0; font-size: 19px; color: var(--tinta); user-select: text; }
+.busca input::placeholder { color: #5f6e66; text-overflow: ellipsis; }
 .busca button { min-height: 48px; padding: 0 16px; font-weight: 600; color: var(--folha); }
 
 .atualizar { min-width: 136px; padding: 0 14px; border: 2px solid var(--linha); background: var(--papel); font-weight: 600; }
