@@ -4,6 +4,7 @@ const { app, BrowserWindow, Menu, Tray, ipcMain, powerMonitor } = require('elect
 // Um programa só. Quem abre de novo chama o que já está aberto, que vem para a frente, e sai antes de carregar o resto.
 if (!app.requestSingleInstanceLock()) app.exit();
 
+const os = require('os');
 const path = require('path');
 const Store = require('electron-store');
 
@@ -14,7 +15,9 @@ const Etiqueta = require('./src/etiqueta');
 const Produtos = require('./src/produtos');
 const abrirRegistro = require('./src/registro');
 const ligarAtualizacao = require('./src/atualizacao');
+const abrirVinculo = require('./src/vinculo');
 
+const API = 'https://api-clickexpress.jztech.com.br/public/';
 const PRODUTOS_A_CADA_MS = 10 * 60 * 1000;
 const SEM_PRODUTOS_MS = 30 * 1000; // junto com o computador, o programa abre antes de a internet chegar
 const NA_FILA_MS = 4000;
@@ -22,6 +25,7 @@ const ICONE = path.join(__dirname, 'assets', 'img', 'balanca.ico');
 const ESTE_PROGRAMA = { path: `"${process.execPath}"` }; // com aspas: o caminho tem espaços
 
 const store = new Store();
+const vinculo = abrirVinculo(store);
 const balanca = new BalancaService();
 const registrar = abrirRegistro(path.join(app.getPath('userData'), 'registro.txt'));
 let janela = null;
@@ -32,12 +36,55 @@ let ultimoUso = Date.now();
 let saindo = false;
 let proximaBusca = null;
 let olharFila = null;
+let recusado = false; // o ClickExpress não aceita este computador: só alguém entrando resolve
+
+// ---------- ClickExpress ----------
 
 const config = () => ({
-  prefixoAPI: store.get('prefixoAPI', ''),
+  // a senha não viaja sem cifra: http só para este computador, nos testes
+  prefixoAPI: (store.get('prefixoAPI', '') || API).replace(/^http:(?!\/\/127\.)/, 'https:'),
   idEmpresa: store.get('idEmpresa', ''),
-  token: store.get('token', ''),
+  // enquanto ninguém entra, vale o token que a 3.x guardou: a loja não para por causa da troca de versão
+  token: vinculo.token() || store.get('token', ''),
+  versao: app.getVersion(),
 });
+
+const conta = () => ({
+  loja: vinculo.loja(),
+  entrou: Boolean(vinculo.token()) && !recusado,
+  configurado: Boolean(store.get('zebra', '')),
+});
+
+/** Toda consulta passa por aqui: se o ClickExpress deixou de aceitar este computador, a tela pede para entrar, uma vez. */
+async function consultar(fazer) {
+  try {
+    const dados = await fazer(config());
+    recusado = false;
+    return dados;
+  } catch (erro) {
+    if (erro.faltaEntrar && !recusado) {
+      recusado = true;
+      avisarTela('conta', conta());
+    }
+    throw erro;
+  }
+}
+
+/** A senha só passa por aqui: não é guardada nem registrada. */
+async function entrar({ nome, senha }) {
+  const { token, idempresa, loja } = await Api.entrar(config(), {
+    nome: String(nome || '').trim(),
+    senha: String(senha || ''),
+    maquina: os.hostname(),
+  });
+  vinculo.guardar(token, loja);
+  store.set('idEmpresa', String(idempresa));
+  registrar(`Ligado ao ClickExpress, loja ${loja}`);
+  await produtos.andando; // uma busca que já estava a caminho ia com o token anterior
+  recusado = false;
+  const lista = await buscarProdutos();
+  return { ...conta(), produtos: lista };
+}
 
 // ---------- janela ----------
 
@@ -163,25 +210,17 @@ function pesoValido(gramas) {
   return gramas;
 }
 
-const ajustes = () => ({
-  porta: store.get('porta_balanca', ''),
-  impressora: store.get('zebra', ''),
-  prefixoAPI: store.get('prefixoAPI', ''),
-  idEmpresa: store.get('idEmpresa', ''),
-  temToken: Boolean(store.get('token', '')),
-  comOComputador: abreComOComputador(),
-});
-
 function atenderTela() {
   atender('comecar', () => ({
     produtos: produtos.estado(),
     balanca: balanca.estado(),
     imprimeAoEnviar: store.get('imprimeAoEnviar', true),
-    configurado: Boolean(store.get('prefixoAPI', '') && store.get('idEmpresa', '')),
+    conta: conta(),
     versao: app.getVersion(),
     atualizacao: atualizacao.estado(),
   }));
 
+  atender('entrar', entrar);
   atender('atualizar-produtos', () => produtos.atualizar());
 
   atender('imprimir-peso', ({ id, gramas }) => {
@@ -195,7 +234,7 @@ function atenderTela() {
     return imprimir(Etiqueta.zplProduto(produto, copias), `${produto.nome}, ${copias} un.`);
   });
 
-  atender('comandas', async () => (await Api.comandas(config())).map((c) => ({
+  atender('comandas', async () => (await consultar(Api.comandas)).map((c) => ({
     idpedidovenda: c.idpedidovenda,
     mesa: c.idmesa || null,
     nome: c.nome || '',
@@ -204,19 +243,21 @@ function atenderTela() {
   atender('por-na-comanda', ({ idpedidovenda, id, gramas }) => {
     const produto = acharProduto(id);
     const kg = pesoValido(gramas) / 1000;
-    return Api.porNaComanda(config(), {
-      idempresa: Number(config().idEmpresa),
+    return consultar((com) => Api.porNaComanda(com, {
+      idempresa: Number(com.idEmpresa),
       idpedidovenda,
       idproduto: produto.id,
       quantidade: kg,
       obs: `${produto.nome} - ${kg.toFixed(3)} kg`,
-    }).then(() => true);
+    })).then(() => true);
   });
 
   atender('imprime-ao-enviar', ({ liga }) => store.set('imprimeAoEnviar', Boolean(liga)));
 
   atender('ajustes', async () => ({
-    ...ajustes(),
+    porta: store.get('porta_balanca', ''),
+    impressora: store.get('zebra', ''),
+    comOComputador: abreComOComputador(),
     portas: await BalancaService.portas(),
     impressoras: Impressora.impressoras(),
   }));
@@ -224,12 +265,8 @@ function atenderTela() {
   atender('salvar-ajustes', (novo) => {
     store.set('porta_balanca', String(novo.porta || ''));
     store.set('zebra', String(novo.impressora || ''));
-    store.set('prefixoAPI', String(novo.prefixoAPI || '').trim());
-    store.set('idEmpresa', String(novo.idEmpresa || '').trim());
-    if (novo.token) store.set('token', String(novo.token).trim());
     abrirComOComputador(Boolean(novo.comOComputador));
     balanca.ligar(store.get('porta_balanca'));
-    return produtos.atualizar();
   });
 
   atender('procurar-atualizacao', () => atualizacao.procurar());
@@ -242,14 +279,15 @@ async function buscarProdutos() {
   const estado = await produtos.atualizar();
   avisarTela('produtos', estado);
   clearTimeout(proximaBusca);
-  proximaBusca = setTimeout(buscarProdutos, estado.erro ? SEM_PRODUTOS_MS : PRODUTOS_A_CADA_MS);
+  proximaBusca = setTimeout(buscarProdutos, estado.erro && !recusado ? SEM_PRODUTOS_MS : PRODUTOS_A_CADA_MS);
+  return estado;
 }
 
 function iniciar() {
   registrar(`Aberto, versão ${app.getVersion()}`);
   Menu.setApplicationMenu(null);
   if (app.isPackaged) acertarInicio();
-  produtos = new Produtos(path.join(app.getPath('userData'), 'produtos.json'), () => Api.produtos(config()));
+  produtos = new Produtos(path.join(app.getPath('userData'), 'produtos.json'), () => consultar(Api.produtos));
   atualizacao = ligarAtualizacao({
     app,
     powerMonitor,

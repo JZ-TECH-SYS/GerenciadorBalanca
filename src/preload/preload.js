@@ -6,6 +6,7 @@ const ouvir = (canal) => (fazer) => { ipcRenderer.on(canal, (_evento, dados) => 
 
 contextBridge.exposeInMainWorld('programa', {
   comecar: pedir('comecar'),
+  entrar: pedir('entrar'),
   atualizarProdutos: pedir('atualizar-produtos'),
   imprimirPeso: pedir('imprimir-peso'),
   imprimirProduto: pedir('imprimir-produto'),
@@ -21,6 +22,7 @@ contextBridge.exposeInMainWorld('programa', {
   aoMudarBalanca: ouvir('balanca'),
   aoMudarFila: ouvir('fila'),
   aoChegarProdutos: ouvir('produtos'),
+  aoMudarConta: ouvir('conta'),
   aoMudarAtualizacao: ouvir('atualizacao'),
   aoPedirAjustes: ouvir('abrir-ajustes'),
 });

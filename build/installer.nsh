@@ -21,6 +21,13 @@
   ${endIf}
 !macroend
 
+; O Windows guarda o desenho do ícone pelo caminho do programa: sem isto, a versão nova fica com o ícone da anterior.
+; Sysnative: o instalador é de 32 bits, e este comando só existe na pasta de 64.
+!macro customInstall
+  nsExec::Exec '"$WINDIR\Sysnative\ie4uinit.exe" -show'
+  Pop $R0
+!macroend
+
 ; Desinstalou de verdade (não é troca de versão): sai também do início do Windows.
 !macro customUnInstall
   ${ifNot} ${isUpdated}

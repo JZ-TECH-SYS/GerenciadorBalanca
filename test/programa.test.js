@@ -9,7 +9,9 @@ const Module = require('node:module');
 const { EventEmitter } = require('node:events');
 const { setTimeout: espera } = require('node:timers/promises');
 
-const TOKEN = 'segredo-da-loja';
+const ANTIGO = 'token-fixo-que-a-3x-guardou';
+const NOVO = `jvb_${'a1'.repeat(32)}`;
+const SENHA = 'senha-de-teste';
 const PRODUTOS = [
   { idproduto: 664, nome: 'cereja lyptos granel', preco: '35.00', cod_barras: '102' },
   { idproduto: 2901, nome: 'Bomba trots campeira tradicional', preco: 69.9, cod_barras: '7898782960017' },
@@ -18,15 +20,20 @@ const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'balanca-'));
 
 // ---------- o que existe em volta do programa ----------
 
-const api = { pedidos: [], fora: false };
+const api = { pedidos: [], fora: false, aceita: ANTIGO };
 const servidor = http.createServer((req, res) => {
   let corpo = '';
   req.on('data', (d) => { corpo += d; });
   req.on('end', () => {
-    api.pedidos.push({ url: req.url, corpo: corpo && JSON.parse(corpo) });
+    api.pedidos.push({ url: req.url, corpo: corpo && JSON.parse(corpo), token: req.headers.authorization, versao: req.headers['x-jv-versao'] });
     const responder = (status, dados) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(dados)); };
     if (api.fora) return req.socket.destroy();
-    if (req.headers.authorization !== `Bearer ${TOKEN}`) return responder(401, { error: 'token inválido', result: '' });
+    if (req.url === '/balanca/entrar') {
+      if (JSON.parse(corpo).senha !== SENHA) return responder(400, { error: 'Nome e/ou senha não conferem', result: '' });
+      api.aceita = NOVO;
+      return responder(200, { error: false, result: { token: NOVO, idempresa: 4, loja: 'Loja de Teste' } });
+    }
+    if (req.headers.authorization !== `Bearer ${api.aceita}`) return responder(401, { error: 'recusado', result: '' });
     if (req.url === '/4/getBalance') return responder(200, { error: false, result: PRODUTOS });
     if (req.url === '/list/4/comandabalance') return responder(200, { error: false, result: [{ idpedidovenda: 903, idmesa: 14, nome: 'Venda', celular: 'não vai para a tela' }] });
     return responder(200, { error: false, result: true });
@@ -67,7 +74,7 @@ const app = Object.assign(new EventEmitter(), {
   setLoginItemSettings: ({ openAtLogin }) => { app.inicio = { openAtLogin, executableWillLaunchAtLogin: openAtLogin }; },
 });
 const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleTime: () => 0 });
-const guardado = { porta_balanca: 'COM3', zebra: 'Zebra', idEmpresa: '4', token: TOKEN };
+const guardado = { porta_balanca: 'COM3', zebra: 'Zebra', idEmpresa: '4', token: ANTIGO }; // como a 3.x deixou
 const faz = {
   electron: {
     app,
@@ -76,8 +83,13 @@ const faz = {
     Tray: class extends EventEmitter { setToolTip() {} setContextMenu() {} },
     ipcMain: { handle: (canal, fazer) => { pedidosDaTela[canal] = (dados) => fazer({}, dados); } },
     powerMonitor,
+    safeStorage: { // o cofre do Windows
+      isEncryptionAvailable: () => true,
+      encryptString: (texto) => Buffer.from(texto).reverse(),
+      decryptString: (bytes) => Buffer.from(bytes).reverse().toString(),
+    },
   },
-  'electron-store': class { get(chave, padrao) { return guardado[chave] ?? padrao; } set(chave, valor) { guardado[chave] = valor; } },
+  'electron-store': class { get(chave, padrao) { return guardado[chave] ?? padrao; } set(chave, valor) { guardado[chave] = valor; } delete(chave) { delete guardado[chave]; } },
   serialport: PortaFalsa,
   printer: {
     getPrinters: () => [{ name: 'Zebra' }],
@@ -125,6 +137,7 @@ test('abre com os produtos, a balança e as opções', async () => {
   assert.equal(dados.balanca.porta, 'COM3');
   assert.equal(dados.balanca.conectada, true);
   assert.equal(dados.imprimeAoEnviar, true);
+  assert.deepEqual(dados.conta, { loja: '', entrou: false, configurado: true }, 'com o token da 3.x funciona, e a tela convida a entrar');
   assert.deepEqual(PortaFalsa.todas[0].config, { baudRate: 9600, dataBits: 8, parity: 'none', stopBits: 2 });
 });
 
@@ -165,7 +178,6 @@ test('trocar "imprime na hora" e salvar sem mudar a porta não derrubam a balan�
   const { dados } = await pedidosDaTela.ajustes();
   await pedidosDaTela['salvar-ajustes'](dados);
   assert.equal(PortaFalsa.todas.length, 1);
-  assert.equal(guardado.token, TOKEN, 'campo de token vazio não apaga o que está gravado');
 });
 
 test('cabo solto: avisa e religa sozinha', async () => {
@@ -249,10 +261,9 @@ test('comanda: só o necessário vai para a tela, e o peso vai em quilos', async
   const { dados } = await pedidosDaTela.comandas();
   assert.deepEqual(dados, [{ idpedidovenda: 903, mesa: 14, nome: 'Venda' }]);
   await pedidosDaTela['por-na-comanda']({ idpedidovenda: 903, id: 664, gramas: 284 });
-  assert.deepEqual(api.pedidos.at(-1), {
-    url: '/add/comandabalance',
-    corpo: { idempresa: 4, idpedidovenda: 903, idproduto: 664, quantidade: 0.284, obs: 'cereja lyptos granel - 0.284 kg' },
-  });
+  const { url, corpo } = api.pedidos.at(-1);
+  assert.equal(url, '/add/comandabalance');
+  assert.deepEqual(corpo, { idempresa: 4, idpedidovenda: 903, idproduto: 664, quantidade: 0.284, obs: 'cereja lyptos granel - 0.284 kg' });
 });
 
 test('clicar no ícone com o programa escondido mostra a janela', () => {
@@ -261,11 +272,68 @@ test('clicar no ícone com o programa escondido mostra a janela', () => {
   assert.equal(janela.mostrada, antes + 1);
 });
 
-test('o token não vai para a tela nem para o registro', async () => {
+test('entrar com a senha errada: diz por quê e não muda nada', async () => {
+  const { ok, erro } = await pedidosDaTela.entrar({ nome: 'balcao', senha: 'errada' });
+  assert.equal(ok, false);
+  assert.equal(erro, 'Nome e/ou senha não conferem');
+  assert.equal(guardado.token, ANTIGO);
+  assert.equal(guardado.vinculo, undefined);
+});
+
+test('entrar: o computador ganha o token dele, cifrado, e o antigo sai', async () => {
+  const { dados } = await pedidosDaTela.entrar({ nome: ' balcao ', senha: SENHA });
+  assert.deepEqual([dados.loja, dados.entrou, dados.produtos.lista.length], ['Loja de Teste', true, 2]);
+  const [entrada, busca] = api.pedidos.slice(-2);
+  assert.deepEqual(entrada, { url: '/balanca/entrar', corpo: { nome: 'balcao', senha: SENHA, maquina: os.hostname() }, token: undefined, versao: 'teste' });
+  assert.deepEqual([busca.url, busca.token], ['/4/getBalance', `Bearer ${NOVO}`]);
+  assert.equal('token' in guardado, false, 'o token da 3.x não fica no computador');
+  assert.ok(![NOVO, SENHA].some((segredo) => JSON.stringify(guardado).includes(segredo)));
+});
+
+test('desconectado no painel: a tela pede para entrar uma vez, e a lista continua', async () => {
+  api.aceita = 'outro';
+  const antes = doCanal('conta').length;
+  await pedidosDaTela['atualizar-produtos']();
+  const { dados } = await pedidosDaTela['atualizar-produtos']();
+  assert.deepEqual(doCanal('conta').slice(antes), [{ loja: 'Loja de Teste', entrou: false, configurado: true }]);
+  assert.equal(dados.lista.length, 2);
+  assert.match(dados.erro, /Entre com usuário e senha em Configurações/);
+  assert.equal((await pedidosDaTela.comandas()).erro, dados.erro);
+  api.aceita = NOVO;
+  assert.equal((await pedidosDaTela.comandas()).ok, true);
+});
+
+test('arquivo copiado de outro computador: nem pergunta ao ClickExpress, pede para entrar', async () => {
+  const { safeStorage } = faz.electron;
+  const abre = safeStorage.decryptString;
+  safeStorage.decryptString = () => { throw new Error('Error while decrypting the ciphertext'); };
+  const antes = api.pedidos.length;
+  assert.equal((await pedidosDaTela.comandas()).ok, false);
+  assert.equal((await pedidosDaTela.comecar()).dados.conta.entrou, false);
+  assert.equal(api.pedidos.length, antes);
+  safeStorage.decryptString = abre;
+});
+
+test('a senha só viaja cifrada, e sem endereço salvo vale o do ClickExpress', async () => {
+  const { prefixoAPI } = guardado;
+  const { fetch } = global;
+  const idas = [];
+  global.fetch = async (url) => { idas.push(url); throw new Error('sem rede'); };
+  for (const salvo of ['http://loja.exemplo/public', '']) {
+    guardado.prefixoAPI = salvo;
+    assert.equal((await pedidosDaTela.entrar({ nome: 'x', senha: 'y' })).erro, 'Sem internet ou o ClickExpress não respondeu.');
+  }
+  global.fetch = fetch;
+  guardado.prefixoAPI = prefixoAPI;
+  assert.deepEqual(idas, ['https://loja.exemplo/public/balanca/entrar', 'https://api-clickexpress.jztech.com.br/public/balanca/entrar']);
+});
+
+test('nem token nem senha vão para a tela ou para o registro', async () => {
   const daTela = await Promise.all(['comecar', 'ajustes', 'atualizar-produtos'].map((canal) => pedidosDaTela[canal]()));
   const registro = fs.readFileSync(path.join(pasta, 'registro.txt'), 'utf8');
   assert.match(registro, /Etiqueta: cereja lyptos granel, 284 g\n/);
-  assert.ok(!JSON.stringify([daTela, enviados, escrito, registro]).includes(TOKEN));
+  assert.match(registro, /Ligado ao ClickExpress, loja Loja de Teste\n/);
+  for (const segredo of [ANTIGO, NOVO, SENHA]) assert.ok(!JSON.stringify([daTela, enviados, escrito, registro]).includes(segredo));
 });
 
 test('aberto pela segunda vez: sai antes de carregar o resto', () => {

@@ -14,8 +14,11 @@ O porquê de cada decisão está em [docs/](docs/README.md).
 
 Baixe o `Gerenciador-Balanca-Setup-x.y.z.exe` da [última versão](https://github.com/JZ-TECH-SYS/GerenciadorBalanca/releases/latest)
 e dê dois cliques: ele instala sem perguntar nada e abre. Vindo de uma versão antiga é igual: fecha o programa que estiver
-aberto e as configurações continuam. Na primeira vez, preencha em Configurações a porta da balança, a impressora, o
-endereço do ClickExpress, o código da empresa e o token.
+aberto e as configurações continuam.
+
+Na primeira vez, entre com o **usuário e a senha do ClickExpress** (os mesmos do sistema) e escolha em Configurações a porta
+da balança e a impressora. O computador fica ligado àquela loja até alguém clicar em "Desconectar" no painel do
+ClickExpress, em Parametrização › Fila de impressão.
 
 O programa fica na bandeja do Windows, ao lado do relógio. Fechar no X só esconde, e o ícone da área de trabalho traz de
 volta; para sair, botão direito no ícone da bandeja e "Sair".
@@ -41,6 +44,7 @@ npm run build # monta o instalador em dist/ (só no Windows)
 | `src/etiqueta.js` | o texto da etiqueta e a conta do valor, usados pelo programa e pela tela |
 | `src/produtos.js` | a lista de produtos guardada no computador |
 | `src/atualizacao.js` | a atualização automática |
+| `src/vinculo.js` | o token deste computador, cifrado pelo Windows |
 | `src/registro.js` | o arquivo de texto para o suporte |
 | `src/services/` | balança, impressora e ClickExpress |
 | `assets/` | a tela e o ícone |

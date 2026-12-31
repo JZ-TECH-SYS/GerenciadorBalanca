@@ -166,9 +166,12 @@ h2 { font-size: 25px; }
 .teclas .apaga { font-size: 18px; background: var(--fundo); }
 
 .campos { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.campos .largo { grid-column: 1 / -1; }
+.campos.uma { grid-template-columns: 1fr; }
 .campos label { display: grid; gap: 6px; font-size: 16px; color: var(--tinta-2); }
 .campos input, .campos select { width: 100%; height: var(--toque); padding: 0 12px; border: 2px solid var(--linha); border-radius: 10px; background: #fff; font-size: 19px; color: var(--tinta); user-select: text; }
+.conta { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--fundo); font-size: 16px; color: var(--tinta-2); }
+.conta strong { display: block; font-size: 19px; color: var(--tinta); }
+.conta button { flex: none; padding: 0 16px; font-weight: 600; color: var(--folha); }
 .versao { display: flex; align-items: center; font-size: 17px; color: var(--tinta-2); }
 .marcar { display: flex; align-items: center; gap: 12px; min-height: var(--toque); margin-right: auto; font-size: 19px; color: var(--tinta); }
 .marcar input { width: 28px; height: 28px; accent-color: var(--folha); }

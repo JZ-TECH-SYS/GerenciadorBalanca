@@ -405,6 +405,41 @@ function usarPesoDigitado() {
   pintar();
 }
 
+// ---------- entrar no ClickExpress ----------
+
+function receberConta({ loja, entrou, configurado }) {
+  $('loja').textContent = entrou ? loja : 'Falta entrar com usuário e senha';
+  $('abrir-entrada').textContent = entrou ? 'Entrar com outro usuário' : 'Entrar';
+  if (!entrou) abrirEntrada();
+  else if (!configurado) abrirAjustes();
+}
+
+function abrirEntrada() {
+  if ($('entrar').open) return;
+  $('form-entrar').reset();
+  dizer('entrar-recado', '');
+  $('entrar').showModal();
+}
+
+async function entrar(evento) {
+  evento.preventDefault();
+  const form = $('form-entrar');
+  const botao = form.querySelector('.sim');
+  botao.disabled = true; // cada tentativa conta para o bloqueio do sistema: um toque, uma tentativa
+  dizer('entrar-recado', 'Entrando…');
+  const resposta = await programa.entrar(Object.fromEntries(new FormData(form)));
+  botao.disabled = false;
+  if (!resposta.ok) {
+    dizer('entrar-recado', resposta.erro, true);
+    form.elements.senha.select();
+    return;
+  }
+  $('entrar').close();
+  form.reset(); // a senha não fica na tela
+  receberProdutos(resposta.dados.produtos);
+  receberConta(resposta.dados);
+}
+
 // ---------- configurações ----------
 
 /** Opções do que o Windows acha agora, sem perder o que já estava escolhido. */
@@ -428,11 +463,6 @@ async function abrirAjustes() {
   const form = $('form-ajustes').elements;
   opcoes(form.porta, a.portas.map((p) => ({ valor: p.nome, texto: p.fabricante ? `${p.nome} (${p.fabricante})` : p.nome })), a.porta);
   opcoes(form.impressora, a.impressoras.map((nome) => ({ valor: nome, texto: nome })), a.impressora);
-  form.prefixoAPI.value = a.prefixoAPI;
-  form.idEmpresa.value = a.idEmpresa;
-  form.token.value = '';
-  form.token.placeholder = a.temToken ? 'Já gravado. Preencha só para trocar' : 'Cole o token da loja';
-  form.token.required = !a.temToken;
   form.comOComputador.checked = a.comOComputador;
 }
 
@@ -440,10 +470,8 @@ async function salvarAjustes(evento) {
   evento.preventDefault();
   dizer('ajustes-recado', 'Salvando…');
   const resposta = await programa.salvarAjustes(Object.fromEntries(new FormData($('form-ajustes'))));
-  const erro = resposta.ok ? resposta.dados.erro : resposta.erro;
-  if (resposta.ok) receberProdutos(resposta.dados);
-  if (erro) dizer('ajustes-recado', erro, true);
-  else $('ajustes').close();
+  if (resposta.ok) $('ajustes').close();
+  else dizer('ajustes-recado', resposta.erro, true);
 }
 
 function pintarAtualizacao({ fase, versao }) {
@@ -538,6 +566,8 @@ $('abrir-teclado').onclick = () => { teclar('Zerar'); $('teclado').showModal(); 
 $('teclas').onclick = (e) => { if (e.target.tagName === 'BUTTON') teclar(e.target.textContent); };
 $('usar-peso').onclick = usarPesoDigitado;
 
+$('abrir-entrada').onclick = abrirEntrada;
+$('form-entrar').onsubmit = entrar;
 $('abrir-ajustes').onclick = abrirAjustes;
 $('form-ajustes').onsubmit = salvarAjustes;
 $('atualizacao').onclick = () => {
@@ -546,7 +576,7 @@ $('atualizacao').onclick = () => {
 };
 for (const janela of document.querySelectorAll('dialog')) {
   janela.onclick = (e) => {
-    const fora = e.target === janela && janela.id !== 'ajustes'; // tocou no escuro em volta
+    const fora = e.target === janela && !janela.querySelector('form'); // tocou no escuro em volta
     if (fora || 'fechar' in e.target.dataset) janela.close();
   };
 }
@@ -561,6 +591,7 @@ programa.aoMudarFila((presa) => {
   falhar('');
 });
 programa.aoChegarProdutos((estado) => { tela.buscando = false; receberProdutos(estado); });
+programa.aoMudarConta(receberConta);
 programa.aoMudarAtualizacao(pintarAtualizacao);
 programa.aoPedirAjustes(abrirAjustes);
 
@@ -571,5 +602,5 @@ programa.aoPedirAjustes(abrirAjustes);
   $('versao').textContent = `Versão ${dados.versao}`;
   pintarAtualizacao(dados.atualizacao);
   receberProdutos(dados.produtos);
-  if (!dados.configurado) abrirAjustes();
+  receberConta(dados.conta);
 })();

@@ -2,8 +2,9 @@
  * Trava antes de publicar: a versão nova se instala sozinha no computador da loja, sem ninguém por perto.
  *
  * Instala a versão que está publicada, abre e imprime com ela; põe a nova por cima, com dois cliques, e confere que ela
- * abre uma só vez, guarda as configurações, manda a MESMA etiqueta para a fila do Windows, avisa quando a impressora está
- * parada, inicia junto com o computador, se atualiza sozinha e se desinstala sem deixar rastro.
+ * abre uma só vez, guarda as configurações, manda a MESMA etiqueta para a fila do Windows, entra com usuário e senha,
+ * avisa quando a impressora está parada, inicia junto com o computador, se atualiza sozinha e se desinstala sem deixar
+ * rastro.
  *
  *   node script/ensaio-windows.mjs <instalador da versão publicada>
  *
@@ -66,15 +67,24 @@ async function ate(oQue, condicao, ms = 60000) {
 
 const SABOR = { idproduto: 1, nome: 'menta do ensaio granel', preco: 35, cod_barras: '102' };
 const ACENTO = { idproduto: 2, nome: 'limão do ensaio granel', preco: 35, cod_barras: '103' };
+const DO_COMPUTADOR = `jvb_${'a1'.repeat(32)}`;
+const SENHA = 'senha do ensaio';
+let aceita = 'ensaio'; // o token que a versão anterior deixou guardado
 let buscas = 0;
-const servidor = http.createServer((req, res) => {
+const servidor = http.createServer(async (req, res) => {
   const arquivo = path.basename(decodeURIComponent(new URL(req.url, 'http://localhost').pathname));
   if (req.url.startsWith('/atualizacao/')) {
     if (arquivo === 'latest.yml') return res.end(fs.readFileSync('dist/latest.yml', 'utf8').replace(/^version: .*/m, 'version: 99.0.0'));
     if (!fs.existsSync(path.join('dist', arquivo))) return res.writeHead(404).end();
     return fs.createReadStream(path.join('dist', arquivo)).pipe(res);
   }
-  if (req.headers.authorization !== 'Bearer ensaio') return res.writeHead(401).end('{"error":"token inválido"}');
+  if (req.url === '/balanca/entrar') {
+    const { nome, senha } = JSON.parse(Buffer.concat(await req.toArray()));
+    if (nome !== 'balcao' || senha !== SENHA) return res.writeHead(400).end('{"result":"","error":"Nome e/ou senha não conferem"}');
+    aceita = DO_COMPUTADOR;
+    return res.end(JSON.stringify({ error: false, result: { token: aceita, idempresa: 4, loja: 'Loja do Ensaio' } }));
+  }
+  if (req.headers.authorization !== `Bearer ${aceita}`) return res.writeHead(401).end('{"error":"token inválido"}');
   buscas += 1;
   return setTimeout(() => res.end(JSON.stringify({ error: false, result: [SABOR, ACENTO] })), 500);
 });
@@ -108,7 +118,7 @@ const impressoraFaz = (metodo) => powershell(`Get-CimInstance Win32_Printer -Fil
 
 const versao = (exe) => powershell(`(Get-Item '${exe}').VersionInfo.ProductVersion`).replace(/(\d+\.\d+\.\d+)\.0$/, '$1');
 
-/** Abre e espera os produtos na tela. Devolve também quanto demorou. */
+/** Abre e espera os produtos na tela. Devolve também quanto demorou. Sem ninguém ter entrado, a tela convida: "Depois". */
 async function abrir(exe) {
   const inicio = Date.now();
   const programa = await _electron.launch({ executablePath: exe });
@@ -117,7 +127,10 @@ async function abrir(exe) {
   tela.on('console', (m) => console.log('[tela]', m.text()));
   tela.on('pageerror', (e) => console.log('[tela]', e.message));
   await tela.getByText(/menta do ensaio/i).first().waitFor().catch((erro) => { fotografarWindows('abrir'); throw erro; });
-  return { programa, tela, ms: Date.now() - inicio };
+  const ms = Date.now() - inicio;
+  const convite = tela.locator('#entrar');
+  if (await convite.isVisible()) await convite.getByText('Depois').click();
+  return { programa, tela, ms };
 }
 
 /** Pesa 284 g pelo teclado da tela, escolhe o sabor e imprime. */
@@ -192,7 +205,6 @@ feito('inicia junto com o computador, e a opção liga e desliga');
 const { dados: ajustes } = await tela.evaluate(() => window.programa.ajustes());
 assert.equal(ajustes.porta, 'COM3');
 assert.equal(ajustes.impressora, IMPRESSORA);
-assert.equal(ajustes.temToken, true);
 assert.ok(ajustes.impressoras.includes(IMPRESSORA) && Array.isArray(ajustes.portas));
 feito('configurações da loja guardadas; vê as impressoras e as portas');
 
@@ -214,6 +226,25 @@ await noPapel(async () => {
 await tela.locator('#erro').waitFor({ state: 'hidden' });
 feito('impressora parada: a tela avisa, a etiqueta sai depois e o aviso some');
 
+const entrar = async (senha) => {
+  await tela.locator('[name=nome]').fill('balcao');
+  await tela.locator('[name=senha]').fill(senha);
+  await tela.locator('#form-entrar .sim').click();
+};
+await tela.locator('#abrir-ajustes').click();
+await tela.locator('#abrir-entrada').click();
+await entrar('errada');
+await tela.locator('#entrar-recado', { hasText: 'não conferem' }).waitFor();
+await entrar(SENHA);
+await tela.locator('#entrar').waitFor({ state: 'hidden' });
+await tela.locator('#loja', { hasText: 'Loja do Ensaio' }).waitFor();
+const guardado = fs.readFileSync(path.join(perfil, 'config.json'), 'utf8');
+const { token: antigo, vinculo } = JSON.parse(guardado);
+assert.equal(antigo, undefined, 'o token colado à mão sai do computador');
+assert.equal(vinculo.cifrado, true);
+assert.ok(![DO_COMPUTADOR, SENHA].some((segredo) => guardado.includes(segredo)));
+feito('entra com usuário e senha: o computador ganha o token dele, cifrado pelo Windows, e o antigo sai');
+
 // a próxima versão, servida daqui (é o mesmo instalador, dizendo que é a 99)
 fs.writeFileSync(path.join(path.dirname(antes), 'resources', 'app-update.yml'), `provider: generic\nurl: ${endereco}atualizacao/\nupdaterCacheDirName: ensaio-updater\n`);
 fechar();
@@ -230,7 +261,7 @@ await tela.locator('#atualizacao').click();
 await ate('o programa voltar sozinho depois de se atualizar', () => buscas > vistas, 120000);
 assert.ok(!fs.readFileSync(path.join(path.dirname(antes), 'resources', 'app-update.yml'), 'utf8').includes('generic'));
 assert.equal(comOComputador(), `"${antes}"`);
-feito('achou a versão nova, baixou, instalou e abriu de novo sozinha');
+feito('achou a versão nova, baixou, instalou e abriu de novo sozinha, sem pedir a senha outra vez');
 
 spawn(path.join(path.dirname(antes), 'Uninstall Gerenciador Balanca.exe'), ['/S'], { stdio: 'ignore' });
 await ate('desinstalar', () => !fs.existsSync(antes) && atalhos().length === 0 && comOComputador() === '');

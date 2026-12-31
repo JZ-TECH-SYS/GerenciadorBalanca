@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-test('o nome interno não muda: é ele que guarda a porta, a impressora e o token já configurados na loja', () => {
+test('o nome interno não muda: é ele que guarda a porta, a impressora e o vínculo da loja', () => {
   const p = require('../package.json');
   assert.equal(p.name, 'gerenciador-balanca');
   assert.equal(p.productName, undefined);

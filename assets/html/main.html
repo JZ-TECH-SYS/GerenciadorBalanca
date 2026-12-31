@@ -110,15 +110,32 @@
     </div>
   </dialog>
 
+  <dialog id="entrar" class="estreito" aria-labelledby="entrar-titulo">
+    <form class="caixa" id="form-entrar" method="dialog">
+      <h2 id="entrar-titulo">Entrar no ClickExpress</h2>
+      <p class="caixa-resumo">Use o mesmo usuário e a mesma senha do sistema. É uma vez só neste computador.</p>
+      <div class="campos uma">
+        <label>Usuário<input name="nome" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label>Senha<input name="senha" type="password" autocomplete="off" required></label>
+      </div>
+      <p class="caixa-recado" id="entrar-recado" role="status"></p>
+      <div class="caixa-botoes">
+        <button type="button" data-fechar>Depois</button>
+        <button type="submit" class="sim">Entrar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="ajustes" aria-labelledby="ajustes-titulo">
     <form class="caixa" id="form-ajustes" method="dialog">
       <h2 id="ajustes-titulo">Configurações</h2>
       <div class="campos">
         <label>Balança (porta)<select name="porta"></select></label>
         <label>Impressora de etiquetas<select name="impressora"></select></label>
-        <label class="largo">Endereço do ClickExpress<input name="prefixoAPI" type="url" placeholder="https://api-clickexpress.jztech.com.br/" spellcheck="false" required></label>
-        <label>Código da empresa<input name="idEmpresa" inputmode="numeric" pattern="[0-9]+" title="Só números" required></label>
-        <label>Token<input name="token" type="password" autocomplete="off"></label>
+      </div>
+      <div class="conta">
+        <p>ClickExpress<strong id="loja"></strong></p>
+        <button type="button" id="abrir-entrada"></button>
       </div>
       <p class="caixa-recado" id="ajustes-recado" role="status"></p>
       <div class="versao">

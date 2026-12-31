@@ -48,6 +48,20 @@ antes de desistir. Na 4 ela sai antes de carregar qualquer coisa.
 Abre junto com o computador. Vem ligado e se desliga em Configurações; quem desligar pelo Gerenciador de Tarefas do
 Windows também é respeitado.
 
+## Usuário e senha no lugar do token
+
+Até a 3.x alguém colava nas Configurações o endereço, o código da empresa e um token. Na 4 a pessoa entra uma vez, com o
+mesmo usuário e a mesma senha do sistema, e o computador ganha um token só dele: serve para ver os produtos, ver as comandas
+abertas e pôr um item pesado na comanda, só naquela loja.
+
+- Fica cifrado pelo Windows (`src/vinculo.js`). Copiado para outro computador ou outro usuário, não abre nada.
+- A senha não é guardada, e nem ela nem o token vão para o registro.
+- Computador perdido ou trocado: "Desconectar" no painel do ClickExpress, em Parametrização › Fila de impressão.
+- **Quem vem da 3.x não para:** o token antigo continua valendo e, a cada vez que o programa abre, a tela convida a entrar.
+  "Depois" fecha o convite. Ao entrar, o token antigo é apagado do computador.
+- Se o ClickExpress deixa de aceitar o computador, a tela pede para entrar uma vez e segue com os produtos guardados: dá
+  para pesar e imprimir; só a comanda espera.
+
 ## Quando algo falha
 
 | O que aconteceu | O que o programa faz |
@@ -60,8 +74,7 @@ Windows também é respeitado.
 | Internet fora, ou ainda chegando quando o computador liga | Usa os produtos guardados e tenta de novo a cada 30 segundos |
 | A tela travou | Abre de novo sozinha |
 
-Tudo isso fica em `%APPDATA%\gerenciador-balanca\registro.txt`, que é o que o suporte pede para a loja. O token não entra
-nele.
+Tudo isso fica em `%APPDATA%\gerenciador-balanca\registro.txt`, que é o que o suporte pede para a loja.
 
 ## A etiqueta não muda
 
@@ -79,7 +92,7 @@ nele.
    computador parado há 10 minutos, ou na hora pelo botão em Configurações.
 3. **Da 3.x para a 4 é na mão, uma vez só:** a 3.x não sabe se atualizar. Baixar o instalador na página de versões e dar
    dois cliques. Ele fecha o programa que estiver aberto, tira a cópia que a 3.x tenha posto "para todos os usuários"
-   (`build/installer.nsh`) e abre a nova. Porta, impressora e token continuam gravados.
+   (`build/installer.nsh`) e abre a nova. Porta e impressora continuam gravadas.
 
 O ensaio existe porque a loja recebe a versão sem ninguém nosso por perto. Na primeira rodada ele pegou dois defeitos que
 nenhum teste em navegador mostrava: a troca de versão parava com o programa aberto, e a tela não ligava dentro do Electron.
