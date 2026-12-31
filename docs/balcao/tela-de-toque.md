@@ -54,7 +54,11 @@ a cada 3 segundos.
 2. O programa procura versão nova 15 segundos depois de abrir e a cada 4 horas, baixa em segundo plano e instala com o
    computador parado há 10 minutos, ou na hora pelo botão em Configurações.
 3. **Da 3.x para a 4 é na mão, uma vez só:** a 3.x não sabe se atualizar. Baixar o instalador na página de versões e
-   instalar por cima. Porta, impressora e token continuam gravados.
+   instalar por cima; ele fecha o programa que estiver aberto (`build/installer.nsh`). Porta, impressora e token
+   continuam gravados.
+
+O ensaio existe porque a loja recebe a versão sem ninguém nosso por perto. Na primeira rodada ele pegou dois defeitos que
+nenhum teste em navegador mostrava: a troca de versão parava com o programa aberto, e a tela não ligava dentro do Electron.
 
 Por isso `name`, `appId` e `productName` do `package.json` não podem mudar (`test/monta.test.js`): são eles que apontam
 para a pasta onde essas configurações estão. O instalador não é assinado, então o Windows avisa na primeira vez:

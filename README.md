@@ -13,8 +13,9 @@ O porquê de cada decisão está em [docs/](docs/README.md).
 ## Instalar na loja
 
 Baixe o `Gerenciador-Balanca-Setup-x.y.z.exe` da [última versão](https://github.com/JZ-TECH-SYS/GerenciadorBalanca/releases/latest)
-e instale. Vindo de uma versão antiga, instale por cima: as configurações continuam. Na primeira vez, preencha em
-Configurações a porta da balança, a impressora, o endereço do ClickExpress, o código da empresa e o token.
+e instale. Vindo de uma versão antiga, instale por cima: ele fecha o programa que estiver aberto e as configurações
+continuam. Na primeira vez, preencha em Configurações a porta da balança, a impressora, o endereço do ClickExpress, o
+código da empresa e o token.
 
 O programa fica na bandeja do Windows, ao lado do relógio. Fechar no X só esconde; para sair, botão direito no ícone e
 "Sair".
