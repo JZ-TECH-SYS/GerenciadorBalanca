@@ -51,7 +51,7 @@ const enviados = []; // tudo o que o programa manda para a tela
 const pedidosDaTela = {};
 const janela = Object.assign(new EventEmitter(), {
   mostrada: 0,
-  webContents: { send: (canal, dados) => enviados.push([canal, dados]), setWindowOpenHandler() {} },
+  webContents: { send: (canal, dados) => enviados.push([canal, dados]), setWindowOpenHandler() {}, on() {} },
   isDestroyed: () => false, isMinimized: () => false, maximize() {}, hide() {}, focus() {}, loadFile() {},
   show() { this.mostrada += 1; },
 });

@@ -49,7 +49,9 @@ function criarJanela() {
       preload: path.join(__dirname, 'src', 'preload', 'preload.js'),
     },
   });
+  // a janela só mostra a nossa tela: nada de abrir outra, nem de trocar por um arquivo solto em cima dela
   janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  janela.webContents.on('will-navigate', (evento) => evento.preventDefault());
   janela.once('ready-to-show', () => {
     janela.maximize();
     janela.show();
