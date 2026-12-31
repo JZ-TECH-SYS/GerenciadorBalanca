@@ -54,6 +54,7 @@ Até a 3.x alguém colava nas Configurações o endereço, o código da empresa 
 mesmo usuário e a mesma senha do sistema, e o computador ganha um token só dele: serve para ver os produtos, ver as comandas
 abertas e pôr um item pesado na comanda, só naquela loja.
 
+- O endereço do ClickExpress é um só para todas as lojas e fica no programa: um endereço errado gravado pela 3.x não atrapalha.
 - Fica cifrado pelo Windows (`src/vinculo.js`). Copiado para outro computador ou outro usuário, não abre nada.
 - A senha não é guardada, e nem ela nem o token vão para o registro.
 - Computador perdido ou trocado: "Desconectar" no painel do ClickExpress, em Parametrização › Fila de impressão.

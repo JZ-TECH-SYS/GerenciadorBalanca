@@ -314,18 +314,18 @@ test('arquivo copiado de outro computador: nem pergunta ao ClickExpress, pede pa
   safeStorage.decryptString = abre;
 });
 
-test('a senha só viaja cifrada, e sem endereço salvo vale o do ClickExpress', async () => {
+test('o endereço é sempre o do ClickExpress, com https, qualquer que a 3.x tenha gravado', async () => {
   const { prefixoAPI } = guardado;
   const { fetch } = global;
   const idas = [];
   global.fetch = async (url) => { idas.push(url); throw new Error('sem rede'); };
-  for (const salvo of ['http://loja.exemplo/public', '']) {
+  for (const salvo of ['http://loja.exemplo/public', 'https://loja.exemplo/', 'http://127.0.0.1.exemplo/', '']) {
     guardado.prefixoAPI = salvo;
     assert.equal((await pedidosDaTela.entrar({ nome: 'x', senha: 'y' })).erro, 'Sem internet ou o ClickExpress não respondeu.');
   }
   global.fetch = fetch;
   guardado.prefixoAPI = prefixoAPI;
-  assert.deepEqual(idas, ['https://loja.exemplo/public/balanca/entrar', 'https://api-clickexpress.jztech.com.br/public/balanca/entrar']);
+  assert.deepEqual(idas, Array(4).fill('https://api-clickexpress.jztech.com.br/public/balanca/entrar'));
 });
 
 test('nem token nem senha vão para a tela ou para o registro', async () => {
