@@ -41,8 +41,8 @@ let recusado = false; // o ClickExpress não aceita este computador: só alguém
 // ---------- ClickExpress ----------
 
 const config = () => ({
-  // a senha não viaja sem cifra: http só para este computador, nos testes
-  prefixoAPI: (store.get('prefixoAPI', '') || API).replace(/^http:(?!\/\/127\.)/, 'https:'),
+  // o endereço é um só para todas as lojas: o que a 3.x deixava digitar não conta mais. Outro, só neste computador, nos testes
+  prefixoAPI: /^http:\/\/127\.0\.0\.1:\d+\//.test(store.get('prefixoAPI', '')) ? store.get('prefixoAPI') : API,
   idEmpresa: store.get('idEmpresa', ''),
   // enquanto ninguém entra, vale o token que a 3.x guardou: a loja não para por causa da troca de versão
   token: vinculo.token() || store.get('token', ''),
