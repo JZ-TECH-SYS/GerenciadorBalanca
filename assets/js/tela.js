@@ -16,6 +16,7 @@ const tela = {
   gramas: null,
   impressa: false, // este peso já virou etiqueta
   naComanda: false, // este peso já foi para uma comanda
+  imprimindo: 0, // etiquetas a caminho da impressora: o botão espera, para um toque duplo não sair em dobro
   enviada: false, // aviso rápido no botão, logo depois de imprimir
   quantidade: 1,
   balanca: { porta: '', conectada: false, automatica: null },
@@ -184,9 +185,12 @@ async function imprimir() {
   const { aba, gramas, quantidade } = tela;
   if (!produto || (aba === 'balanca' && !(gramas > 0))) return;
   falhar('');
+  tela.imprimindo += 1;
+  pintar();
   const resposta = aba === 'balanca'
     ? await programa.imprimirPeso({ id: produto.id, gramas })
     : await programa.imprimirProduto({ id: produto.id, quantidade });
+  tela.imprimindo -= 1;
   if (!resposta.ok) {
     falhar(resposta.erro);
     pintar();
@@ -290,7 +294,7 @@ function pintar() {
   if (deNovo) acao = 'Imprimir de novo';
   if (tela.enviada) acao = uma ? 'Etiqueta enviada ✓' : 'Etiquetas enviadas ✓';
   escrever($('imprimir'), acao);
-  $('imprimir').disabled = !pronta || tela.enviada;
+  $('imprimir').disabled = !pronta || tela.enviada || tela.imprimindo > 0;
   $('imprimir').classList.toggle('enviada', tela.enviada);
   $('imprimir').classList.toggle('de-novo', deNovo && !tela.enviada);
 
