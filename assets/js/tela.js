@@ -437,7 +437,9 @@ async function salvarAjustes(evento) {
 }
 
 function pintarAtualizacao({ fase, versao }) {
+  const procurou = $('atualizacao').dataset.fase === 'procurando';
   $('atualizacao').textContent = {
+    'em-dia': procurou ? 'Já é a última versão' : 'Procurar atualização',
     procurando: 'Procurando…',
     baixando: `Baixando a ${versao}…`,
     pronta: `Instalar a ${versao} agora`,
