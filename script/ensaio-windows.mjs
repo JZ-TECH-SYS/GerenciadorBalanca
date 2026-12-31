@@ -1,8 +1,9 @@
 /**
  * Trava antes de publicar: a versão nova se instala sozinha no computador da loja, sem ninguém por perto.
  *
- * Instala a versão que está publicada, abre e imprime com ela; põe a nova por cima e confere que ela abre, guarda as
- * configurações, manda a MESMA etiqueta para a fila do Windows e se atualiza sozinha.
+ * Instala a versão que está publicada, abre e imprime com ela; põe a nova por cima, com dois cliques, e confere que ela
+ * abre uma só vez, guarda as configurações, manda a MESMA etiqueta para a fila do Windows, avisa quando a impressora está
+ * parada, inicia junto com o computador, se atualiza sozinha e se desinstala sem deixar rastro.
  *
  *   node script/ensaio-windows.mjs <instalador da versão publicada>
  *
@@ -22,6 +23,8 @@ if (process.platform !== 'win32' || !process.env.GITHUB_ACTIONS) throw new Error
 
 const EXE = 'Gerenciador Balanca.exe';
 const IMPRESSORA = 'Zebra de mentira';
+const ATALHO = 'Gerenciador de Balança.lnk';
+const INICIO = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const publicado = path.resolve(process.argv[2]);
 const novo = path.resolve('dist', fs.readdirSync('dist').find((n) => /Setup.*\.exe$/.test(n)));
 const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
@@ -32,8 +35,14 @@ fs.mkdirSync(pasta, { recursive: true });
 const powershell = (comando) => execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference='Stop'; ${comando}`], { encoding: 'utf8' }).trim();
 const feito = (texto) => console.log(`ok  ${texto}`);
 
-async function instalar(exe) {
-  const [codigo] = await Promise.race([once(spawn(exe, ['/S'], { stdio: 'ignore' }), 'exit'), espera(120000, ['parou no meio'])]);
+/** Roda e devolve o código de saída, ou desiste em 2 minutos. */
+async function rodar(exe, ...opcoes) {
+  const [codigo] = await Promise.race([once(spawn(exe, opcoes, { stdio: 'ignore' }), 'exit'), espera(120000, ['parou no meio'])]);
+  return codigo;
+}
+
+async function instalar(exe, ...opcoes) {
+  const codigo = await rodar(exe, ...opcoes);
   if (codigo === 0) return;
   fotografarWindows('instalador');
   throw new Error(`Instalador ${path.basename(exe)}: ${codigo}`);
@@ -81,6 +90,22 @@ function instalados() {
     .filter((exe) => fs.existsSync(exe));
 }
 
+/** Onde o Windows mostra o programa: a área de trabalho e o menu Iniciar, da pessoa e de todos. */
+function atalhos() {
+  const iniciar = ['Microsoft', 'Windows', 'Start Menu', 'Programs'];
+  return [
+    path.join(process.env.USERPROFILE, 'Desktop'), path.join(process.env.PUBLIC, 'Desktop'),
+    path.join(process.env.APPDATA, ...iniciar), path.join(process.env.ProgramData, ...iniciar),
+  ].flatMap((pasta) => fs.readdirSync(pasta).filter((nome) => /^Gerenciador.*lnk$/.test(nome)));
+}
+
+const comOComputador = () => powershell(`(Get-Item '${INICIO}').GetValue('com.jztech.gerenciador-balanca')`);
+const comJanela = "Get-Process -Name 'Gerenciador Balanca' -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0";
+const naTela = () => powershell(`@(${comJanela}).Count`) === '1'; // para o Windows, janela escondida não conta
+const abertos = () => Number(powershell(`@(Get-CimInstance Win32_Process -Filter "Name='${EXE}'" | Where-Object { $_.CommandLine -notmatch '--type=' }).Count`));
+const fechar = () => powershell("Stop-Process -Name 'Gerenciador Balanca' -Force -ErrorAction SilentlyContinue; Start-Sleep 2");
+const impressoraFaz = (metodo) => powershell(`Get-CimInstance Win32_Printer -Filter "Name='${IMPRESSORA}'" | Invoke-CimMethod -MethodName ${metodo} | Out-Null`);
+
 const versao = (exe) => powershell(`(Get-Item '${exe}').VersionInfo.ProductVersion`).replace(/(\d+\.\d+\.\d+)\.0$/, '$1');
 
 /** Abre e espera os produtos na tela. Devolve também quanto demorou. */
@@ -118,10 +143,10 @@ const perfil = path.join(process.env.APPDATA, 'gerenciador-balanca');
 fs.mkdirSync(perfil, { recursive: true });
 fs.writeFileSync(path.join(perfil, 'config.json'), JSON.stringify({ porta_balanca: 'COM3', zebra: IMPRESSORA, prefixoAPI: endereco, idEmpresa: '4', token: 'ensaio' }));
 
-await instalar(publicado);
+await instalar(publicado, '/S');
 const [antes] = instalados();
-await (await abrir(antes)).programa.evaluate(() => process.exit(0)).catch(() => {}); // a 1ª abertura é mais lenta: não conta
-await espera(2000);
+await abrir(antes); // a 1ª abertura é mais lenta: não conta
+fechar();
 const velha = await abrir(antes);
 const versaoVelha = versao(antes);
 const etiquetaVelha = await noPapel(() => (versaoVelha.startsWith('3.') // a tela antiga era outra
@@ -129,13 +154,40 @@ const etiquetaVelha = await noPapel(() => (versaoVelha.startsWith('3.') // a tel
   : pesarEImprimir(velha.tela, 'Menta')));
 feito(`${versaoVelha} instalada, aberta em ${velha.ms} ms e imprimindo`);
 
-await instalar(novo); // com a antiga ainda aberta, como vai estar na loja
+let vistas = buscas;
+await instalar(novo); // dois cliques, sem pergunta nenhuma e com a antiga ainda aberta, como vai ser na loja
+await ate('o programa abrir sozinho depois de instalado', () => buscas > vistas);
 assert.deepEqual(instalados(), [antes], 'a nova tem que ficar no lugar da antiga');
-await (await abrir(antes)).programa.evaluate(() => process.exit(0)).catch(() => {});
-await espera(2000);
+assert.deepEqual(atalhos(), [ATALHO, ATALHO], 'um ícone na área de trabalho e um no menu Iniciar');
+powershell('(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2');
+fotografarWindows('area-de-trabalho');
+fechar();
 let { programa, tela, ms } = await abrir(antes);
 assert.equal(versao(antes), version);
-feito(`${version} instalada por cima, com a antiga aberta; abriu em ${ms} ms`);
+feito(`${version} instalada por cima, com a antiga aberta, sem pergunta; abriu em ${ms} ms`);
+
+powershell(`(${comJanela}).CloseMainWindow()`); // o X da janela
+await ate('o X esconder a janela', () => !naTela());
+assert.equal(abertos(), 1, 'o X esconde, não fecha');
+assert.deepEqual(await Promise.all([rodar(antes), rodar(antes), rodar(antes)]), [0, 0, 0]); // três cliques impacientes
+await ate('a janela voltar', naTela);
+assert.equal(abertos(), 1);
+feito('aberto três vezes seguidas: continua um só, e a janela escondida volta');
+
+const marcarInicio = async (liga) => {
+  await tela.locator('#abrir-ajustes').click();
+  await tela.evaluate(() => window.programa.ajustes()); // quando esta resposta chega, a da tela já chegou
+  assert.equal(await tela.locator('[name=comOComputador]').isChecked(), !liga);
+  await tela.locator('[name=comOComputador]').setChecked(liga);
+  await tela.locator('#form-ajustes .sim').click();
+  await tela.locator('#ajustes').waitFor({ state: 'hidden' });
+};
+assert.equal(comOComputador(), `"${antes}"`);
+await marcarInicio(false);
+assert.equal(comOComputador(), '');
+await marcarInicio(true);
+assert.equal(comOComputador(), `"${antes}"`);
+feito('inicia junto com o computador, e a opção liga e desliga');
 
 const { dados: ajustes } = await tela.evaluate(() => window.programa.ajustes());
 assert.equal(ajustes.porta, 'COM3');
@@ -151,17 +203,37 @@ await tela.locator('#imprimir', { hasText: 'de novo' }).waitFor();
 assert.match(await noPapel(() => pesarEImprimir(tela, 'Limão')), /^\^XA\n\^CI28\n[^]*Produto: limão do ensaio granel/);
 feito('nome com acento chega em UTF-8');
 
+impressoraFaz('Pause');
+await noPapel(async () => {
+  await tela.locator('#imprimir', { hasText: 'de novo' }).waitFor();
+  await pesarEImprimir(tela, 'Menta');
+  await tela.locator('#erro', { hasText: 'esperando a impressora' }).waitFor();
+  assert.ok(!fs.existsSync(papel));
+  impressoraFaz('Resume');
+});
+await tela.locator('#erro').waitFor({ state: 'hidden' });
+feito('impressora parada: a tela avisa, a etiqueta sai depois e o aviso some');
+
 // a próxima versão, servida daqui (é o mesmo instalador, dizendo que é a 99)
 fs.writeFileSync(path.join(path.dirname(antes), 'resources', 'app-update.yml'), `provider: generic\nurl: ${endereco}atualizacao/\nupdaterCacheDirName: ensaio-updater\n`);
-await programa.evaluate(() => process.exit(0)).catch(() => {});
-await espera(2000);
+fechar();
+vistas = buscas;
+spawn(comOComputador(), { shell: true, stdio: 'ignore' }); // o que o Windows faz ao ligar
+await ate('o programa abrir pelo início do Windows', () => buscas > vistas);
+fechar();
 ({ programa, tela } = await abrir(antes));
 await tela.locator('#abrir-ajustes').click();
 await tela.locator('#atualizacao').click();
 await tela.locator('#atualizacao', { hasText: 'Instalar a 99.0.0 agora' }).waitFor({ timeout: 120000 });
-const buscasAntes = buscas;
+vistas = buscas;
 await tela.locator('#atualizacao').click();
-await ate('o programa voltar sozinho depois de se atualizar', () => buscas > buscasAntes, 120000);
+await ate('o programa voltar sozinho depois de se atualizar', () => buscas > vistas, 120000);
 assert.ok(!fs.readFileSync(path.join(path.dirname(antes), 'resources', 'app-update.yml'), 'utf8').includes('generic'));
+assert.equal(comOComputador(), `"${antes}"`);
 feito('achou a versão nova, baixou, instalou e abriu de novo sozinha');
+
+spawn(path.join(path.dirname(antes), 'Uninstall Gerenciador Balanca.exe'), ['/S'], { stdio: 'ignore' });
+await ate('desinstalar', () => !fs.existsSync(antes) && atalhos().length === 0 && comOComputador() === '');
+assert.ok(fs.existsSync(path.join(perfil, 'config.json')));
+feito('desinstala por inteiro e guarda as configurações para uma próxima vez');
 process.exit(0);

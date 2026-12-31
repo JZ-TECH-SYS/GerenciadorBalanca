@@ -169,7 +169,9 @@ h2 { font-size: 25px; }
 .campos .largo { grid-column: 1 / -1; }
 .campos label { display: grid; gap: 6px; font-size: 16px; color: var(--tinta-2); }
 .campos input, .campos select { width: 100%; height: var(--toque); padding: 0 12px; border: 2px solid var(--linha); border-radius: 10px; background: #fff; font-size: 19px; color: var(--tinta); user-select: text; }
-.versao { display: flex; align-items: center; justify-content: space-between; font-size: 17px; color: var(--tinta-2); }
+.versao { display: flex; align-items: center; font-size: 17px; color: var(--tinta-2); }
+.marcar { display: flex; align-items: center; gap: 12px; min-height: var(--toque); margin-right: auto; font-size: 19px; color: var(--tinta); }
+.marcar input { width: 28px; height: 28px; accent-color: var(--folha); }
 .versao button { padding: 0 16px; font-weight: 600; color: var(--folha); }
 
 /* janela baixa ou tela com zoom do Windows */

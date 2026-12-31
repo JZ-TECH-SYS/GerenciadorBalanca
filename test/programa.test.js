@@ -33,15 +33,17 @@ const servidor = http.createServer((req, res) => {
   });
 });
 
-const impressora = { trabalhos: [], falha: false };
+const impressora = { trabalhos: [], fila: [], falha: false };
 class PortaFalsa extends EventEmitter {
   static todas = [];
-  static async list() { return [{ path: 'COM3', manufacturer: 'wch.cn' }]; }
+  static ligadas = [{ path: 'COM3', manufacturer: 'wch.cn', vendorId: '1A86' }];
+  static async list() { return PortaFalsa.ligadas; }
   constructor(nome, config, pronto) {
     super();
     Object.assign(this, { nome, config, isOpen: true });
     PortaFalsa.todas.push(this);
-    setImmediate(pronto, null);
+    const existe = PortaFalsa.ligadas.some((p) => p.path === nome);
+    setImmediate(pronto, existe ? null : new Error(`Opening ${nome}: ${PortaFalsa.erro || 'File not found'}`));
   }
   write() {}
   close(fim) { this.isOpen = false; setImmediate(() => { this.emit('close'); fim(); }); }
@@ -51,13 +53,20 @@ const enviados = []; // tudo o que o programa manda para a tela
 const pedidosDaTela = {};
 const janela = Object.assign(new EventEmitter(), {
   mostrada: 0,
-  webContents: { send: (canal, dados) => enviados.push([canal, dados]), setWindowOpenHandler() {}, on() {} },
+  recarregada: 0,
+  webContents: Object.assign(new EventEmitter(), { send: (canal, dados) => enviados.push([canal, dados]), setWindowOpenHandler() {} }),
   isDestroyed: () => false, isMinimized: () => false, maximize() {}, hide() {}, focus() {}, loadFile() {},
   show() { this.mostrada += 1; },
+  reload() { this.recarregada += 1; },
 });
 const app = Object.assign(new EventEmitter(), {
   isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, getPath: () => pasta, getVersion: () => 'teste', quit() {},
+  setAppUserModelId() {},
+  inicio: { openAtLogin: false, executableWillLaunchAtLogin: false }, // o que está no registro do Windows
+  getLoginItemSettings: () => app.inicio,
+  setLoginItemSettings: ({ openAtLogin }) => { app.inicio = { openAtLogin, executableWillLaunchAtLogin: openAtLogin }; },
 });
+const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleTime: () => 0 });
 const guardado = { porta_balanca: 'COM3', zebra: 'Zebra', idEmpresa: '4', token: TOKEN };
 const faz = {
   electron: {
@@ -66,7 +75,7 @@ const faz = {
     Menu: { setApplicationMenu() {}, buildFromTemplate: (x) => x },
     Tray: class extends EventEmitter { setToolTip() {} setContextMenu() {} },
     ipcMain: { handle: (canal, fazer) => { pedidosDaTela[canal] = (dados) => fazer({}, dados); } },
-    powerMonitor: { getSystemIdleTime: () => 0 },
+    powerMonitor,
   },
   'electron-store': class { get(chave, padrao) { return guardado[chave] ?? padrao; } set(chave, valor) { guardado[chave] = valor; } },
   serialport: PortaFalsa,
@@ -75,7 +84,11 @@ const faz = {
     printDirect: ({ printer, data, success, error }) => {
       if (impressora.falha) return error(new Error('spooler parado'));
       impressora.trabalhos.push({ printer, data });
-      return success(1);
+      return success(impressora.trabalhos.length);
+    },
+    getJob: (_nome, id) => {
+      if (!impressora.fila.includes(id)) throw new Error('Wrong job id or it was deleted');
+      return { status: [] };
     },
   },
 };
@@ -84,10 +97,10 @@ Module._load = (nome, ...resto) => faz[nome] || carregar(nome, ...resto);
 
 const escrito = [];
 for (const saida of ['log', 'error', 'warn']) console[saida] = (...coisas) => escrito.push(coisas.join(' '));
-// os relógios do programa não seguram o teste aberto
+// os relógios do programa andam 10 vezes mais rápido e não seguram o teste aberto
 for (const relogio of ['setTimeout', 'setInterval']) {
   const original = global[relogio];
-  global[relogio] = (...a) => original(...a).unref();
+  global[relogio] = (fazer, ms, ...resto) => original(fazer, ms / 10, ...resto).unref();
 }
 
 const doCanal = (canal) => enviados.filter(([c]) => c === canal).map(([, dados]) => dados);
@@ -109,7 +122,8 @@ test('abre com os produtos, a balança e as opções', async () => {
   const { ok, dados } = await pedidosDaTela.comecar();
   assert.equal(ok, true);
   assert.deepEqual(dados.produtos.lista[0], { id: 664, nome: 'cereja lyptos granel', preco: 35, cod_barras: '102' });
-  assert.deepEqual(dados.balanca, { porta: 'COM3', conectada: true, automatica: null });
+  assert.equal(dados.balanca.porta, 'COM3');
+  assert.equal(dados.balanca.conectada, true);
   assert.equal(dados.imprimeAoEnviar, true);
   assert.deepEqual(PortaFalsa.todas[0].config, { baudRate: 9600, dataBits: 8, parity: 'none', stopBits: 2 });
 });
@@ -165,6 +179,62 @@ test('cabo solto: avisa e religa sozinha', async () => {
   assert.equal(doCanal('peso').at(-1), 550);
 });
 
+test('cabo em outra entrada USB: acha a balança sozinha, e a porta gravada não muda', async () => {
+  PortaFalsa.ligadas = [{ path: 'COM1' }, { path: 'COM5', vendorId: '1A86' }]; // COM1 é da placa, não é USB
+  PortaFalsa.todas.at(-1).emit('close');
+  const antes = PortaFalsa.todas.length;
+  while (PortaFalsa.todas.length === antes) await espera(50);
+  await espera(20);
+  assert.equal(PortaFalsa.todas.at(-1).nome, 'COM5');
+  assert.equal(doCanal('balanca').at(-1).conectada, true);
+  assert.equal(guardado.porta_balanca, 'COM3');
+});
+
+test('outro programa com a balança: a tela fica sabendo', async () => {
+  PortaFalsa.ligadas = [];
+  PortaFalsa.erro = 'Access denied';
+  PortaFalsa.todas.at(-1).emit('close');
+  while (!doCanal('balanca').at(-1).ocupada) await espera(50);
+  PortaFalsa.ligadas = [{ path: 'COM3', vendorId: '1A86' }];
+  while (!doCanal('balanca').at(-1).conectada) await espera(50);
+  assert.equal(doCanal('balanca').at(-1).ocupada, false);
+});
+
+test('o computador dormiu e acordou: abre a porta de novo', async () => {
+  const antes = PortaFalsa.todas.length;
+  powerMonitor.emit('resume');
+  await espera(20);
+  assert.equal(PortaFalsa.todas.length, antes + 1);
+  assert.equal(PortaFalsa.todas.at(-2).isOpen, false);
+  assert.equal(doCanal('balanca').at(-1).conectada, true);
+});
+
+test('impressora desligada: a etiqueta fica na fila, a tela avisa e depois sabe que saiu', async () => {
+  impressora.fila = [impressora.trabalhos.length + 1];
+  await pedidosDaTela['imprimir-peso']({ id: 664, gramas: 284 });
+  while (doCanal('fila').at(-1) !== true) await espera(50);
+  impressora.fila = [];
+  while (doCanal('fila').at(-1) !== false) await espera(50);
+});
+
+test('a tela caiu: abre de novo sozinha', () => {
+  janela.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  assert.equal(janela.recarregada, 1);
+});
+
+test('abrir junto com o computador: vem ligado, e o que a pessoa desligar fica desligado', async () => {
+  app.isPackaged = true;
+  const { dados } = await pedidosDaTela.ajustes();
+  assert.equal(dados.comOComputador, false, 'fora do instalador não mexe no Windows');
+  await pedidosDaTela['salvar-ajustes']({ ...dados, comOComputador: 'on' });
+  assert.equal((await pedidosDaTela.ajustes()).dados.comOComputador, true);
+  const { comOComputador, ...desmarcado } = dados;
+  await pedidosDaTela['salvar-ajustes'](desmarcado);
+  assert.equal((await pedidosDaTela.ajustes()).dados.comOComputador, false);
+  assert.equal(guardado.abreComOComputador, false);
+  app.isPackaged = false;
+});
+
 test('sem internet a lista continua, com o aviso, inclusive ao abrir de novo', async () => {
   api.fora = true;
   const { dados } = await pedidosDaTela['atualizar-produtos']();
@@ -193,5 +263,17 @@ test('clicar no ícone com o programa escondido mostra a janela', () => {
 
 test('o token não vai para a tela nem para o registro', async () => {
   const daTela = await Promise.all(['comecar', 'ajustes', 'atualizar-produtos'].map((canal) => pedidosDaTela[canal]()));
-  assert.ok(!JSON.stringify([daTela, enviados, escrito]).includes(TOKEN));
+  const registro = fs.readFileSync(path.join(pasta, 'registro.txt'), 'utf8');
+  assert.match(registro, /Etiqueta: cereja lyptos granel, 284 g\n/);
+  assert.ok(!JSON.stringify([daTela, enviados, escrito, registro]).includes(TOKEN));
+});
+
+test('aberto pela segunda vez: sai antes de carregar o resto', () => {
+  const arquivo = require.resolve('../main.js');
+  delete require.cache[arquivo];
+  app.requestSingleInstanceLock = () => false;
+  app.exit = () => { throw new Error('saiu'); }; // no Electron o processo acaba aqui
+  const carregados = Object.keys(require.cache).length;
+  assert.throws(() => require(arquivo), /^Error: saiu$/);
+  assert.equal(Object.keys(require.cache).length, carregados);
 });

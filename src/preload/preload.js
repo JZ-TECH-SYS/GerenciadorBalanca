@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('programa', {
 
   aoPesar: ouvir('peso'),
   aoMudarBalanca: ouvir('balanca'),
+  aoMudarFila: ouvir('fila'),
   aoChegarProdutos: ouvir('produtos'),
   aoMudarAtualizacao: ouvir('atualizacao'),
   aoPedirAjustes: ouvir('abrir-ajustes'),

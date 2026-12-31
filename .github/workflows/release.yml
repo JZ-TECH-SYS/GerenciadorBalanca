@@ -16,6 +16,7 @@ jobs:
     # Fixo de propósito: "printer" e "serialport" são compilados aqui e pedem o Visual Studio 2022
     # (.npmrc) e um Python com distutils (até o 3.11). O "windows-latest" troca de versão sozinho.
     runs-on: windows-2022
+    timeout-minutes: 40
     if: github.actor != 'github-actions[bot]'
     env:
       NPM_CONFIG_LEGACY_PEER_DEPS: true

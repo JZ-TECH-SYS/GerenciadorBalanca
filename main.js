@@ -1,5 +1,9 @@
 /** Gerenciador de Balança: lê o peso na balança Urano e imprime a etiqueta na Zebra. */
 const { app, BrowserWindow, Menu, Tray, ipcMain, powerMonitor } = require('electron');
+
+// Um programa só. Quem abre de novo chama o que já está aberto, que vem para a frente, e sai antes de carregar o resto.
+if (!app.requestSingleInstanceLock()) app.exit();
+
 const path = require('path');
 const Store = require('electron-store');
 
@@ -8,19 +12,26 @@ const BalancaService = require('./src/services/BalancaService');
 const Impressora = require('./src/services/PrinterService');
 const Etiqueta = require('./src/etiqueta');
 const Produtos = require('./src/produtos');
+const abrirRegistro = require('./src/registro');
 const ligarAtualizacao = require('./src/atualizacao');
 
 const PRODUTOS_A_CADA_MS = 10 * 60 * 1000;
-const IMAGENS = path.join(__dirname, 'assets', 'img');
+const SEM_PRODUTOS_MS = 30 * 1000; // junto com o computador, o programa abre antes de a internet chegar
+const NA_FILA_MS = 4000;
+const ICONE = path.join(__dirname, 'assets', 'img', 'balanca.ico');
+const ESTE_PROGRAMA = { path: `"${process.execPath}"` }; // com aspas: o caminho tem espaços
 
 const store = new Store();
 const balanca = new BalancaService();
+const registrar = abrirRegistro(path.join(app.getPath('userData'), 'registro.txt'));
 let janela = null;
 let bandeja = null; // guardada aqui para o ícone não sumir
 let produtos = null;
 let atualizacao = null;
 let ultimoUso = Date.now();
 let saindo = false;
+let proximaBusca = null;
+let olharFila = null;
 
 const config = () => ({
   prefixoAPI: store.get('prefixoAPI', ''),
@@ -42,7 +53,7 @@ function criarJanela() {
     minHeight: 560,
     show: false,
     backgroundColor: '#edf1ee',
-    icon: path.join(IMAGENS, 'balanca.png'),
+    icon: ICONE,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -52,6 +63,12 @@ function criarJanela() {
   // a janela só mostra a nossa tela: nada de abrir outra, nem de trocar por um arquivo solto em cima dela
   janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   janela.webContents.on('will-navigate', (evento) => evento.preventDefault());
+  janela.webContents.on('console-message', (_evento, nivel, texto) => { if (nivel === 3) registrar(`Tela: ${texto}`); });
+  janela.webContents.on('render-process-gone', (_evento, { reason }) => {
+    if (saindo) return;
+    registrar(`A tela caiu (${reason}) e foi aberta de novo`);
+    janela.reload();
+  });
   janela.once('ready-to-show', () => {
     janela.maximize();
     janela.show();
@@ -73,7 +90,7 @@ function mostrarJanela() {
 }
 
 function criarBandeja() {
-  bandeja = new Tray(path.join(IMAGENS, 'balanca.ico'));
+  bandeja = new Tray(ICONE);
   bandeja.setToolTip('Gerenciador de Balança');
   bandeja.setContextMenu(Menu.buildFromTemplate([
     { label: 'Abrir', click: mostrarJanela },
@@ -84,6 +101,43 @@ function criarBandeja() {
   bandeja.on('click', mostrarJanela);
 }
 
+// ---------- junto com o computador ----------
+
+/** O que vale agora no Windows, inclusive se desligaram pelo Gerenciador de Tarefas. */
+const abreComOComputador = () => Boolean(app.getLoginItemSettings(ESTE_PROGRAMA).executableWillLaunchAtLogin);
+
+function abrirComOComputador(liga) {
+  store.set('abreComOComputador', liga);
+  if (app.isPackaged) app.setLoginItemSettings({ ...ESTE_PROGRAMA, openAtLogin: liga });
+}
+
+/** Vem ligado. Também refaz a entrada que sumiu ou aponta para outra pasta, sem religar o que a pessoa desligou. */
+function acertarInicio() {
+  const liga = store.get('abreComOComputador', true);
+  if (app.getLoginItemSettings(ESTE_PROGRAMA).openAtLogin !== liga) abrirComOComputador(liga);
+}
+
+// ---------- imprimir ----------
+
+async function imprimir(zpl, etiqueta) {
+  ultimoUso = Date.now();
+  const impressora = store.get('zebra', '');
+  const trabalho = await Impressora.imprimir(impressora, zpl);
+  registrar(`Etiqueta: ${etiqueta}`);
+  vigiarFila(impressora, trabalho);
+}
+
+/** O Windows aceita a etiqueta mesmo com a impressora desligada: ela fica na fila, e a tela precisa dizer isso. */
+function vigiarFila(impressora, trabalho) {
+  clearTimeout(olharFila);
+  olharFila = setTimeout(() => {
+    const presa = Impressora.naFila(impressora, trabalho);
+    if (presa) registrar(`Etiqueta presa na fila da impressora ${impressora}`);
+    avisarTela('fila', presa);
+    if (presa) vigiarFila(impressora, trabalho);
+  }, NA_FILA_MS);
+}
+
 // ---------- o que a tela pode pedir ----------
 
 /** A tela recebe { ok, dados } ou { ok: false, erro } com um texto que a pessoa entende. */
@@ -92,7 +146,7 @@ function atender(canal, fazer) {
     try {
       return { ok: true, dados: await fazer(pedido || {}) };
     } catch (erro) {
-      console.error(canal, erro.message);
+      registrar(`${canal}: ${erro.message}`);
       return { ok: false, erro: erro.message };
     }
   });
@@ -115,6 +169,7 @@ const ajustes = () => ({
   prefixoAPI: store.get('prefixoAPI', ''),
   idEmpresa: store.get('idEmpresa', ''),
   temToken: Boolean(store.get('token', '')),
+  comOComputador: abreComOComputador(),
 });
 
 function atenderTela() {
@@ -130,14 +185,14 @@ function atenderTela() {
   atender('atualizar-produtos', () => produtos.atualizar());
 
   atender('imprimir-peso', ({ id, gramas }) => {
-    ultimoUso = Date.now();
-    return Impressora.imprimir(store.get('zebra', ''), Etiqueta.zplPeso(acharProduto(id), pesoValido(gramas)));
+    const produto = acharProduto(id);
+    return imprimir(Etiqueta.zplPeso(produto, pesoValido(gramas)), `${produto.nome}, ${gramas} g`);
   });
 
   atender('imprimir-produto', ({ id, quantidade }) => {
-    ultimoUso = Date.now();
+    const produto = acharProduto(id);
     const copias = Math.min(100, Math.max(1, Math.trunc(quantidade) || 1));
-    return Impressora.imprimir(store.get('zebra', ''), Etiqueta.zplProduto(acharProduto(id), copias));
+    return imprimir(Etiqueta.zplProduto(produto, copias), `${produto.nome}, ${copias} un.`);
   });
 
   atender('comandas', async () => (await Api.comandas(config())).map((c) => ({
@@ -172,6 +227,7 @@ function atenderTela() {
     store.set('prefixoAPI', String(novo.prefixoAPI || '').trim());
     store.set('idEmpresa', String(novo.idEmpresa || '').trim());
     if (novo.token) store.set('token', String(novo.token).trim());
+    abrirComOComputador(Boolean(novo.comOComputador));
     balanca.ligar(store.get('porta_balanca'));
     return produtos.atualizar();
   });
@@ -182,8 +238,17 @@ function atenderTela() {
 
 // ---------- partida ----------
 
+async function buscarProdutos() {
+  const estado = await produtos.atualizar();
+  avisarTela('produtos', estado);
+  clearTimeout(proximaBusca);
+  proximaBusca = setTimeout(buscarProdutos, estado.erro ? SEM_PRODUTOS_MS : PRODUTOS_A_CADA_MS);
+}
+
 function iniciar() {
+  registrar(`Aberto, versão ${app.getVersion()}`);
   Menu.setApplicationMenu(null);
+  if (app.isPackaged) acertarInicio();
   produtos = new Produtos(path.join(app.getPath('userData'), 'produtos.json'), () => Api.produtos(config()));
   atualizacao = ligarAtualizacao({
     app,
@@ -195,28 +260,37 @@ function iniciar() {
   criarJanela();
   criarBandeja();
 
-  balanca.on('estado', (estado) => avisarTela('balanca', estado));
+  balanca.on('estado', (estado) => {
+    if (estado.conectada) registrar(`Balança conectada em ${balanca.caminho}`);
+    avisarTela('balanca', estado);
+  });
   balanca.on('peso', (gramas) => {
     if (!balanca.automatica) ultimoUso = Date.now();
     avisarTela('peso', gramas);
   });
   balanca.ligar(store.get('porta_balanca', ''));
 
-  const atualizarProdutos = async () => avisarTela('produtos', await produtos.atualizar());
-  atualizarProdutos();
-  setInterval(atualizarProdutos, PRODUTOS_A_CADA_MS);
-}
+  buscarProdutos();
 
-if (app.requestSingleInstanceLock()) {
-  // clicaram no ícone com o programa já aberto (ou escondido na bandeja)
-  app.on('second-instance', mostrarJanela);
-  app.on('before-quit', () => {
-    saindo = true;
+  // o computador dormiu: a porta da balança parece aberta, mas não chega mais nada por ela
+  powerMonitor.on('resume', () => {
     balanca.desligar();
+    balanca.ligar(store.get('porta_balanca', ''));
+    buscarProdutos();
   });
-  app.whenReady().then(iniciar);
-} else {
-  app.quit();
 }
 
+const { error: noConsole } = console;
+console.error = (...partes) => {
+  noConsole(...partes);
+  registrar(partes.map((p) => (p && p.stack) || p).join(' '));
+};
 process.on('uncaughtException', (erro) => console.error('Erro não tratado:', erro));
+
+app.setAppUserModelId('com.jztech.gerenciador-balanca'); // o appId do instalador: um ícone só na barra do Windows
+app.on('second-instance', mostrarJanela);
+app.on('before-quit', () => {
+  saindo = true;
+  balanca.desligar();
+});
+app.whenReady().then(iniciar);

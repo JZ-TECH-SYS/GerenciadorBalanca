@@ -4,6 +4,7 @@
  */
 const PARADO_MS = 10 * 60 * 1000;
 const PROCURAR_A_CADA_MS = 4 * 60 * 60 * 1000;
+const DE_NOVO_MS = 10 * 60 * 1000;
 
 function ligarAtualizacao({ app, powerMonitor, ultimoUso, avisar }) {
   let estado = { fase: app.isPackaged ? 'em-dia' : 'desligada', versao: '' };
@@ -11,12 +12,15 @@ function ligarAtualizacao({ app, powerMonitor, ultimoUso, avisar }) {
   if (!app.isPackaged) return { estado: () => estado, procurar() {}, instalar() {} };
 
   const { autoUpdater } = require('electron-updater');
+  let deNovo = null;
   autoUpdater.on('update-available', (i) => mudar({ fase: 'baixando', versao: i.version }));
   autoUpdater.on('update-not-available', () => mudar({ fase: 'em-dia', versao: '' }));
   autoUpdater.on('update-downloaded', (i) => mudar({ fase: 'pronta', versao: i.version }));
   autoUpdater.on('error', (erro) => {
     console.error('Atualização:', erro.message);
     mudar({ fase: 'falhou' });
+    clearTimeout(deNovo);
+    deNovo = setTimeout(procurar, DE_NOVO_MS); // sem internet agora não é motivo para esperar 4 horas
   });
 
   const procurar = () => {

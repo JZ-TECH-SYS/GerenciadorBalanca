@@ -14,6 +14,15 @@ function imprimir(impressora, zpl) {
   });
 }
 
+/** A etiqueta ainda espera na fila do Windows? Ela some da fila quando termina de ir para a impressora. */
+function naFila(impressora, trabalho) {
+  try {
+    return !require('printer').getJob(impressora, trabalho).status.includes('PRINTED');
+  } catch {
+    return false; // não existe mais: foi impressa
+  }
+}
+
 const impressoras = () => require('printer').getPrinters().map((p) => p.name);
 
-module.exports = { imprimir, impressoras };
+module.exports = { imprimir, naFila, impressoras };

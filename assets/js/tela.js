@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 // Depois deste tempo sem ninguém mexer, o peso some da tela: o próximo cliente nunca pega o peso do anterior.
 const RECOMECA_MS = 90 * 1000;
 const ENVIADA_MS = 1600;
+const PRESA = 'A etiqueta está esperando a impressora. Veja se ela está ligada, com o cabo e com etiqueta: aí sai sozinha, não precisa imprimir de novo.';
 
 const tela = {
   aba: 'balanca',
@@ -18,6 +19,7 @@ const tela = {
   naComanda: false, // este peso já foi para uma comanda
   imprimindo: 0, // etiquetas a caminho da impressora: o botão espera, para um toque duplo não sair em dobro
   enviada: false, // aviso rápido no botão, logo depois de imprimir
+  presa: false, // o Windows aceitou a etiqueta, mas a impressora não está puxando
   quantidade: 1,
   balanca: { porta: '', conectada: false, automatica: null },
   imprimeAoEnviar: true,
@@ -210,10 +212,12 @@ async function imprimir() {
   pintar();
 }
 
+/** Mostra o problema. Com texto vazio, some, a não ser que a etiqueta continue presa na fila. */
 function falhar(texto) {
-  $('erro').hidden = !texto;
-  $('erro').textContent = texto;
-  document.body.classList.toggle('com-erro', Boolean(texto));
+  const mostrar = texto || (tela.presa ? PRESA : '');
+  $('erro').hidden = !mostrar;
+  escrever($('erro'), mostrar);
+  document.body.classList.toggle('com-erro', Boolean(mostrar));
 }
 
 function mexeu() {
@@ -267,6 +271,7 @@ function pintar() {
   } else {
     let texto = 'Aperte ENVIA na balança';
     if (!balanca.porta) texto = 'Escolha a balança em Configurações';
+    else if (balanca.ocupada) texto = 'Feche o outro programa que usa a balança';
     else if (!balanca.conectada) texto = 'Balança sem conexão: confira o cabo';
     else if (balanca.automatica) texto = 'Ponha o produto na balança';
     campo($('peso'), texto, true, Boolean(produto));
@@ -428,6 +433,7 @@ async function abrirAjustes() {
   form.token.value = '';
   form.token.placeholder = a.temToken ? 'Já gravado. Preencha só para trocar' : 'Cole o token da loja';
   form.token.required = !a.temToken;
+  form.comOComputador.checked = a.comOComputador;
 }
 
 async function salvarAjustes(evento) {
@@ -549,6 +555,11 @@ for (const janela of document.querySelectorAll('dialog')) {
 
 programa.aoPesar(chegouPeso);
 programa.aoMudarBalanca((estado) => { tela.balanca = estado; pintar(); });
+programa.aoMudarFila((presa) => {
+  if (presa === tela.presa) return;
+  tela.presa = presa;
+  falhar('');
+});
 programa.aoChegarProdutos((estado) => { tela.buscando = false; receberProdutos(estado); });
 programa.aoMudarAtualizacao(pintarAtualizacao);
 programa.aoPedirAjustes(abrirAjustes);

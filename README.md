@@ -6,19 +6,21 @@ ClickExpress e imprime a etiqueta numa **Zebra** (ZPL). Feito em Electron, para 
 - **Balança:** toca no sabor, aperta ENVIA na balança, a etiqueta sai. Ou só mostra o peso.
 - **Etiquetas:** etiqueta de qualquer produto, na quantidade que precisar.
 - **Comanda:** o que foi pesado entra na comanda aberta.
-- Abre com os produtos na hora, mesmo sem internet, e se atualiza sozinho.
+- Abre junto com o computador, uma vez só, com os produtos na hora, mesmo sem internet. E se atualiza sozinho.
 
 O porquê de cada decisão está em [docs/](docs/README.md).
 
 ## Instalar na loja
 
 Baixe o `Gerenciador-Balanca-Setup-x.y.z.exe` da [última versão](https://github.com/JZ-TECH-SYS/GerenciadorBalanca/releases/latest)
-e instale. Vindo de uma versão antiga, instale por cima: ele fecha o programa que estiver aberto e as configurações
-continuam. Na primeira vez, preencha em Configurações a porta da balança, a impressora, o endereço do ClickExpress, o
-código da empresa e o token.
+e dê dois cliques: ele instala sem perguntar nada e abre. Vindo de uma versão antiga é igual: fecha o programa que estiver
+aberto e as configurações continuam. Na primeira vez, preencha em Configurações a porta da balança, a impressora, o
+endereço do ClickExpress, o código da empresa e o token.
 
-O programa fica na bandeja do Windows, ao lado do relógio. Fechar no X só esconde; para sair, botão direito no ícone e
-"Sair".
+O programa fica na bandeja do Windows, ao lado do relógio. Fechar no X só esconde, e o ícone da área de trabalho traz de
+volta; para sair, botão direito no ícone da bandeja e "Sair".
+
+Para o suporte: o que aconteceu no programa (balança, etiquetas, erros) fica em `%APPDATA%\gerenciador-balanca\registro.txt`.
 
 ## Desenvolver
 
@@ -39,8 +41,10 @@ npm run build # monta o instalador em dist/ (só no Windows)
 | `src/etiqueta.js` | o texto da etiqueta e a conta do valor, usados pelo programa e pela tela |
 | `src/produtos.js` | a lista de produtos guardada no computador |
 | `src/atualizacao.js` | a atualização automática |
+| `src/registro.js` | o arquivo de texto para o suporte |
 | `src/services/` | balança, impressora e ClickExpress |
-| `assets/` | a tela |
+| `assets/` | a tela e o ícone |
+| `build/` | o que é nosso no instalador e o desenho do ícone |
 
 ## Publicar
 

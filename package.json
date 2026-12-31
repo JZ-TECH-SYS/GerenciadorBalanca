@@ -56,24 +56,12 @@
       "artifactName": "Gerenciador-Balanca-Setup-${version}.${ext}"
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "Gerenciador de Balança",
       "installerIcon": "assets/img/balanca.ico",
       "uninstallerIcon": "assets/img/balanca.ico",
       "installerHeaderIcon": "assets/img/balanca.ico"
-    },
-    "mac": {
-      "category": "public.app-category.developer-tools",
-      "icon": "assets/img/balanca.png"
-    },
-    "linux": {
-      "category": "Utility",
-      "icon": "assets/img/balanca.png",
-      "target": [
-        "deb",
-        "AppImage",
-        "rpm"
-      ]
     },
     "publish": {
       "provider": "github",
